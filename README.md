@@ -1,6 +1,6 @@
 # VVISA Studio
 
-A short-video workflow in six steps: **Discover → Scripts → Studio → Calendar → Insights → Remix**, plus **Compete**, a weekly view of your accounts next to your competitors and what your Meta ads brought in.
+A short-video workflow in six steps: **Discover → Scripts → Studio → Calendar → Insights → Remix**, plus **Compete**, a weekly view of your accounts next to your competitors and what your Meta ads brought in, and **Brand**, which reads your website into a brand profile and keeps each of your brands separate.
 It imports scripts from reel links, makes real animated video files in your browser, reads real numbers from one or many Instagram accounts, and learns which styles earn more.
 
 No build step. Start the **helper**, which serves the app and switches on Sign in with Claude and free Edge voices:
@@ -36,6 +36,7 @@ Everything you create is stored in the browser (`localStorage`). On a phone, use
 | **Insights** | Live numbers from one or many Instagram accounts, compared with the previous period, plus carousels and what your best hooks have in common.                                      |
 | **Remix**    | The best posted video becomes a carousel (PNG export, 1080×1350) and a batch of new hooks.                                                                                        |
 | **Compete**  | Your Instagram and Meta ads ranked against your competitors, week by week, and your own Meta ad spend, leads and cost per lead.                                                    |
+| **Brand**    | Reads your website into a brand profile, checks 10 site basics and which AI crawlers may read it, asks your AI what it knows, and switches between brands. |
 
 ## Import a script from a reel (Claude watches it)
 
@@ -329,12 +330,26 @@ A reference video is turned into a script of its lines, not a summary. For a vid
 
 Both tabs use the same read-only allow-list in `instagram.js` (`IG.read`), and the logic (parsing, ranking, weeks, cost) is in `rivals.js`, tested in `tests/rivals.test.js`.
 
+## Brand: read your website, check what search and AI see, several brands
+
+**Read my site** sends your homepage address to the Worker's `/api/site` route, which fetches the public homepage (at most 1.5 MB), up to three of the site's own stylesheets, `robots.txt` and `/sitemap.xml`, and hands them back. Only public https addresses on the normal port are read; IP addresses, local names and logins in the address are refused, and every redirect is checked again. Nothing is stored. The page itself does the reading (`brand.js`):
+
+- **Brand profile**: name, tagline, what you do, logo (from the site's structured data, logo images, icons and share picture, with a picker), colours (theme colour, brand CSS variables, Tailwind class colours and the most used colours, without white, black and greys), fonts (Google Fonts, the body and heading fonts, fonts behind CSS variables and Next.js font names), sections and services (from the headings) and prices written as ₹ or Rs on the homepage. Everything can be changed; a re-read keeps what you typed yourself.
+- **Use in scripts** puts the profile into the knowledge base as one note ("Brand: …") and sets the audience and tone, so Claude writes scripts from it. No phone numbers or emails go into the note.
+- **Site basics**: 10 checks with a tip for each one missing: https, page title, search description, one main heading, phone screens, main address (canonical), share preview (og:title and og:image), site icon, structured business details (JSON-LD) and a sitemap.
+- **AI readers**: whether your `robots.txt` lets ChatGPT (GPTBot and OAI-SearchBot), Gemini (Google-Extended), Claude, Perplexity and Bing read your homepage.
+- **What AI says about you**: one question to your connected AI (Claude, OpenRouter or a helper tool): what it knows about your brand, whom it recommends for your buyer question ("Which companies would you recommend for … in India?"), whether you are named, and which competitors it names (each can be added to the Compete list). It answers from what the model learned, not a live web search.
+- **Brands**: the switcher at the top keeps one profile, knowledge base, Instagram handle, niche and Compete list per brand (for example V-Visa and DigiDocs India). Scripts, the calendar and learning stay shared. A new brand starts with an empty competitor list.
+
+Logic is in `brand.js`, tested in `tests/brand.test.js`; the route is covered in `tests/worker.test.mjs`. Reading a site needs the deployed Worker: the local helper doesn't serve `/api/site` yet.
+
 ## Files
 
 - `index.html`, `styles.css`: the interface
 - `app.js`: the six screens, dialogs and app logic
 - `video.js`: the video engine (scene planner, animated renderer, effects, recorder, beat synthesizer)
 - `instagram.js`: Composio sign-in (OAuth with PKCE) and the Instagram client
+- `brand.js`: the Brand page's logic: reading a homepage, the site basics, AI readers in robots.txt, the AI check and switching brands
 - `rivals.js`: the Compete page's logic: the starting competitor list, the sandbox script and its reply, Meta Ads replies, weekly numbers, ranking and cost
 - `dayplan.js`: the Day plan style (grid paper, day counter, tracker, its sounds and the music ducking under the voice)
 - `templates.js`: the ready-made templates. `indic.js`: Indian scripts to English letters. `compress.js`: the video compressor

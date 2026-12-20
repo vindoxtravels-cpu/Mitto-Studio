@@ -47,6 +47,7 @@ python3 tests/helper_check.py
 All of the above passed on 2026-12-16 (branch `real-video-follows-voice`).
 
 ## Not verified (say so plainly)
+- Brand page (Dec 20): `brand.js` unit-tested, `/api/site` tested with stand-ins, and the page clicked through in jsdom against the real Worker code with a stand-in site (read, use in scripts, add brand, switch back). Not run in a real browser or against live sites from the Worker; the AI check is not run against a live model. Colours and fonts come from the HTML and CSS, not a screenshot, so a colour that only appears in the logo image is missed.
 - Day plan style (Dec 15): rendered end to end in Node with the real `video.js` and `dayplan.js` (frames and baked audio). Not run in a real browser or against a live Claude call for `AI.dayplan`.
 - Real Composio / Instagram / LinkedIn / Facebook / X flows with the user's accounts: tested against stand-ins plus reaching the real sign-in pages only.
 - Compete page (Dec 17): `rivals.js` unit-tested. Calls straight from the browser came back as a cut `data_preview` (no usernames, 2 posts), so the refresh now runs one fixed script in `COMPOSIO_REMOTE_WORKBENCH`. That exact script was run for real through Composio on the starting list with full results; the page calling it from a browser is tested only against a stand-in, and `IG.market` assumes the reply's `data.stdout`. Ads read up to 4 pages (60+). Site visits come from Similarweb; small sites aren't tracked.
