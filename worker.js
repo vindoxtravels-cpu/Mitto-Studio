@@ -16,6 +16,8 @@ const TOKEN_FIELDS = [
   "refresh_token",
 ];
 
+import { handleMcp } from "./mcp.js";
+
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), {
     status,
@@ -322,30 +324,42 @@ async function siteRead(req, url) {
     req.headers.get("sec-fetch-site") === "cross-site"
   )
     return json({ error: "Forbidden" }, 403);
-  let raw = (url.searchParams.get("url") || "").trim();
+  const d = await siteData(url.searchParams.get("url"));
+  if (d.error) return json({ error: d.error }, d.status);
+  return new Response(JSON.stringify(d), {
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+/* fetch a public homepage, its own stylesheets, robots.txt and sitemap (used by /api/site and the MCP server) */
+async function siteData(input) {
+  let raw = String(input || "").trim();
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) raw = "https://" + raw;
   let start;
   try {
     start = new URL(raw);
   } catch (e) {
-    return json({ error: "That doesn't look like a web address." }, 400);
+    return { error: "That doesn't look like a web address.", status: 400 };
   }
   if (start.protocol === "http:") start.protocol = "https:";
   if (!siteHostOk(start))
-    return json(
-      { error: "Use the website's public address, like yourcompany.com." },
-      400,
-    );
+    return {
+      error: "Use the website's public address, like yourcompany.com.",
+      status: 400,
+    };
   const page = await siteGet(start, "text/html,application/xhtml+xml");
-  if (page.error) return json({ error: page.error }, 400);
+  if (page.error) return { error: page.error, status: 400 };
   if (!page.res.ok)
-    return json(
-      { error: `The site answered with an error (${page.res.status}).` },
-      502,
-    );
+    return {
+      error: `The site answered with an error (${page.res.status}).`,
+      status: 502,
+    };
   const type = page.res.headers.get("content-type") || "";
   if (type && !/html|xml/i.test(type))
-    return json({ error: "That address isn't a web page." }, 415);
+    return { error: "That address isn't a web page.", status: 415 };
   const html = await readCapped(page.res, SITE_MAX);
   const base = page.url;
   /* the site's own stylesheets, for its colours and fonts */
@@ -391,23 +405,14 @@ async function siteRead(req, url) {
     }
   } catch (e) {}
   if (!sitemap && robots && /^\s*sitemap\s*:/im.test(robots)) sitemap = true;
-  return new Response(
-    JSON.stringify({
-      url: base.toString(),
-      https: base.protocol === "https:",
-      html,
-      css,
-      robots,
-      sitemap,
-    }),
-    {
-      headers: {
-        "content-type": "application/json",
-        "cache-control": "no-store",
-        "x-content-type-options": "nosniff",
-      },
-    },
-  );
+  return {
+    url: base.toString(),
+    https: base.protocol === "https:",
+    html,
+    css,
+    robots,
+    sitemap,
+  };
 }
 
 /* A finished video needs a public link before Instagram, LinkedIn or Facebook will fetch it. POST /api/media stores it
@@ -544,6 +549,13 @@ export default {
         return await fetchRelay(req, url);
       } catch (e) {
         return json({ error: "Could not fetch that link." }, 502);
+      }
+    }
+    if (url.pathname === "/api/mcp") {
+      try {
+        return await handleMcp(req, url, env, siteData);
+      } catch (e) {
+        return json({ error: "The MCP server failed." }, 500);
       }
     }
     if (url.pathname === "/api/site") {

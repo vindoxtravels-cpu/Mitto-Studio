@@ -47,6 +47,108 @@
     orModel: "",
     codex: null,
     codexReady: false,
+    cx: { provider: "openai", base: "", model: "" }, // "Any LLM": any OpenAI-compatible provider
+    cxKey: "",
+    cxRemember: false,
+  };
+  /* Any LLM that speaks the OpenAI chat format. Model names change often, so none is picked for you: type one or
+   * press "List models". Local ones (Ollama, LM Studio) need no key. */
+  const CX_PROVIDERS = [
+    {
+      id: "openai",
+      name: "OpenAI (ChatGPT)",
+      base: "https://api.openai.com/v1",
+      hint: "gpt-…",
+    },
+    {
+      id: "gemini",
+      name: "Google Gemini",
+      base: "https://generativelanguage.googleapis.com/v1beta/openai",
+      hint: "gemini-…",
+    },
+    {
+      id: "groq",
+      name: "Groq",
+      base: "https://api.groq.com/openai/v1",
+      hint: "llama-…",
+    },
+    {
+      id: "deepseek",
+      name: "DeepSeek",
+      base: "https://api.deepseek.com/v1",
+      hint: "deepseek-chat",
+    },
+    {
+      id: "mistral",
+      name: "Mistral",
+      base: "https://api.mistral.ai/v1",
+      hint: "mistral-…",
+    },
+    {
+      id: "xai",
+      name: "xAI Grok",
+      base: "https://api.x.ai/v1",
+      hint: "grok-…",
+    },
+    {
+      id: "together",
+      name: "Together AI",
+      base: "https://api.together.xyz/v1",
+      hint: "meta-llama/…",
+    },
+    {
+      id: "perplexity",
+      name: "Perplexity",
+      base: "https://api.perplexity.ai",
+      hint: "sonar",
+    },
+    {
+      id: "ollama",
+      name: "Ollama on this computer",
+      base: "http://localhost:11434/v1",
+      hint: "llama3.1",
+      local: true,
+    },
+    {
+      id: "lmstudio",
+      name: "LM Studio on this computer",
+      base: "http://localhost:1234/v1",
+      hint: "the loaded model",
+      local: true,
+    },
+    {
+      id: "custom",
+      name: "Other (OpenAI-compatible URL)",
+      base: "",
+      hint: "model name",
+    },
+  ];
+  const CX_KEY = "rs_cx_key";
+  const cxProvider = () =>
+    CX_PROVIDERS.find((p) => p.id === state.cx.provider) || CX_PROVIDERS[0];
+  const cxBase = () =>
+    String(state.cx.base || cxProvider().base || "").replace(/\/+$/, "");
+  /* https anywhere, or plain http only to this computer */
+  function cxBaseOk(b) {
+    try {
+      const u = new window.URL(b);
+      return (
+        (u.protocol === "https:" && u.hostname.includes(".")) ||
+        (u.protocol === "http:" &&
+          /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname))
+      );
+    } catch (e) {
+      return false;
+    }
+  }
+  const cxLocal = () => {
+    try {
+      return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(
+        new window.URL(cxBase()).hostname,
+      );
+    } catch (e) {
+      return false;
+    }
   };
   const OR_KEY = "rs_or_key",
     OR_PENDING = "rs_or_pending",
@@ -68,11 +170,26 @@
       if (p.alias) state.alias = p.alias;
       if (p.orModel) state.orModel = p.orModel;
       if (p.toolModel) state.toolModel = p.toolModel;
+      if (p.cx && typeof p.cx === "object")
+        state.cx = Object.assign(state.cx, {
+          provider: String(p.cx.provider || "openai"),
+          base: String(p.cx.base || ""),
+          model: String(p.cx.model || ""),
+        });
     } catch (e) {
       /* storage blocked */
     }
     try {
       state.orKey = localStorage.getItem(OR_KEY) || "";
+    } catch (e) {
+      /* storage blocked */
+    }
+    try {
+      const k = localStorage.getItem(CX_KEY) || sessionStorage.getItem(CX_KEY);
+      if (k) {
+        state.cxKey = k;
+        state.cxRemember = !!localStorage.getItem(CX_KEY);
+      }
     } catch (e) {
       /* storage blocked */
     }
@@ -99,6 +216,7 @@
           alias: state.alias,
           orModel: state.orModel,
           toolModel: state.toolModel,
+          cx: state.cx,
         }),
       );
       sessionStorage.removeItem(KEY);
@@ -210,12 +328,16 @@
     TOOLS[state.mode]
       ? toolReady(state.mode)
       : state.mode === "signin"
-      ? state.ready
-      : state.mode === "codex"
-        ? state.codexReady
-        : state.mode === "openrouter"
-          ? !!state.orKey
-          : !!state.key;
+        ? state.ready
+        : state.mode === "codex"
+          ? state.codexReady
+          : state.mode === "openrouter"
+            ? !!state.orKey
+            : state.mode === "compat"
+              ? !!state.cx.model &&
+                cxBaseOk(cxBase()) &&
+                (!!state.cxKey || cxLocal())
+              : !!state.key;
   const label = () =>
     TOOLS[state.mode]
       ? TOOLS[state.mode] +
@@ -223,14 +345,18 @@
           ? " · " + toolModel(state.mode).split("|").pop().split("/").pop()
           : "")
       : state.mode === "codex"
-      ? "Codex"
-      : state.mode === "openrouter"
-        ? "OpenRouter · " + (state.orModel || "pick a model").split("/").pop()
-        : state.mode === "signin"
-          ? state.claude && state.claude.email
-            ? "Signed in · " + state.alias
-            : "Signed in with Claude"
-          : state.model;
+        ? "Codex"
+        : state.mode === "openrouter"
+          ? "OpenRouter · " + (state.orModel || "pick a model").split("/").pop()
+          : state.mode === "compat"
+            ? cxProvider().name.split(" (")[0] +
+              " · " +
+              (state.cx.model || "pick a model").split("/").pop()
+            : state.mode === "signin"
+              ? state.claude && state.claude.email
+                ? "Signed in · " + state.alias
+                : "Signed in with Claude"
+              : state.model;
 
   /* ---------- one request ---------- */
   async function viaHelper(system, user) {
@@ -331,6 +457,116 @@
       .filter((b) => b.type === "text")
       .map((b) => b.text)
       .join("");
+  }
+  /** One request to any OpenAI-compatible provider (OpenAI, Gemini, Groq, DeepSeek, Mistral, Ollama…). */
+  async function cxFetch(path, body) {
+    const base = cxBase();
+    if (!cxBaseOk(base))
+      throw new AIError(
+        "Set the provider's address (https://…, or http://localhost for a model on this computer).",
+        { nokey: true },
+      );
+    const headers = { "content-type": "application/json" };
+    if (state.cxKey) headers.authorization = "Bearer " + state.cxKey;
+    try {
+      return await fetch(
+        base + path,
+        body
+          ? { method: "POST", headers, body: JSON.stringify(body) }
+          : { headers },
+      );
+    } catch (e) {
+      throw new AIError(
+        cxLocal()
+          ? "Couldn't reach the model on this computer. Check it is running, and for Ollama start it with OLLAMA_ORIGINS set to this site's address."
+          : `${cxProvider().name} didn't answer from the browser. Check the address, or use OpenRouter, which reaches most models from here.`,
+        { offline: true },
+      );
+    }
+  }
+  async function viaCompat(system, user, max, images) {
+    if (!state.cx.model)
+      throw new AIError(
+        "Type a model name for " + cxProvider().name + " first.",
+        { nokey: true },
+      );
+    const content =
+      images && images.length
+        ? [
+            { type: "text", text: user },
+            ...images.map((data) => ({
+              type: "image_url",
+              image_url: { url: "data:image/jpeg;base64," + data },
+            })),
+          ]
+        : user;
+    const body = {
+      model: state.cx.model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content },
+      ],
+      max_tokens: max,
+    };
+    let res = await cxFetch("/chat/completions", body);
+    let j = await res.json().catch(() => ({}));
+    /* newer OpenAI models take max_completion_tokens instead of max_tokens */
+    if (
+      res.status === 400 &&
+      /max_tokens|max_completion_tokens/i.test(JSON.stringify(j))
+    ) {
+      delete body.max_tokens;
+      body.max_completion_tokens = max;
+      res = await cxFetch("/chat/completions", body);
+      j = await res.json().catch(() => ({}));
+    }
+    if (!res.ok) {
+      const m = (j.error && (j.error.message || j.error)) || j.message || "";
+      throw new AIError(
+        res.status === 401 || res.status === 403
+          ? `${cxProvider().name} rejected the API key.`
+          : res.status === 404
+            ? `${cxProvider().name} doesn't have the model “${state.cx.model}”. Press List models to see yours.`
+            : res.status === 429
+              ? `${cxProvider().name} says you're over your limit or out of credit. Try again later.`
+              : `${cxProvider().name}: ${String(m || "error " + res.status).slice(0, 200)}`,
+        { status: res.status, nokey: res.status === 401 },
+      );
+    }
+    const msg = j.choices && j.choices[0] && j.choices[0].message;
+    const text = msg
+      ? typeof msg.content === "string"
+        ? msg.content
+        : Array.isArray(msg.content)
+          ? msg.content.map((c) => c.text || "").join("")
+          : ""
+      : "";
+    if (!text.trim())
+      throw new AIError(
+        "The model returned an empty answer. Try again or pick another model.",
+      );
+    return text;
+  }
+  /** The models a provider offers (GET /models), names only. */
+  async function cxModels() {
+    const res = await cxFetch("/models");
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok)
+      throw new AIError(
+        res.status === 401 || res.status === 403
+          ? `${cxProvider().name} rejected the API key.`
+          : `${cxProvider().name} didn't list its models (error ${res.status}). Type the model name instead.`,
+        { status: res.status },
+      );
+    const rows = Array.isArray(j.data)
+      ? j.data
+      : Array.isArray(j.models)
+        ? j.models
+        : [];
+    return rows
+      .map((m) => String(m.id || m.name || "").replace(/^models\//, ""))
+      .filter(Boolean)
+      .sort();
   }
   /** One request through OpenRouter (any model it offers, billed to your OpenRouter credits). */
   async function viaOpenRouter(system, user, max, images) {
@@ -517,6 +753,12 @@
     } else if (state.mode === "openrouter") {
       if (!state.orKey)
         throw new AIError("Sign in with OpenRouter first.", { nokey: true });
+    } else if (state.mode === "compat") {
+      if (!configured())
+        throw new AIError(
+          "Finish setting up your LLM first (provider, key and model).",
+          { nokey: true },
+        );
     } else if (!state.key)
       throw new AIError("Add your Claude API key first.", { nokey: true });
     const text =
@@ -526,7 +768,9 @@
           ? await viaCodex(system, user)
           : state.mode === "openrouter"
             ? await viaOpenRouter(system, user, max)
-            : await viaKey(system, user, max);
+            : state.mode === "compat"
+              ? await viaCompat(system, user, max)
+              : await viaKey(system, user, max);
     return json ? extractJson(text) : text;
   }
 
@@ -546,6 +790,12 @@
     } else if (state.mode === "openrouter") {
       if (!state.orKey)
         throw new AIError("Sign in with OpenRouter first.", { nokey: true });
+    } else if (state.mode === "compat") {
+      if (!configured())
+        throw new AIError(
+          "Finish setting up your LLM first (provider, key and model).",
+          { nokey: true },
+        );
     } else if (state.mode === "codex")
       throw new AIError(
         "Codex can't look at pictures. Choose Claude or OpenRouter (a model marked 👁) for this.",
@@ -566,6 +816,8 @@
       }
     } else if (state.mode === "openrouter")
       text = await viaOpenRouter(system, user, max, images);
+    else if (state.mode === "compat")
+      text = await viaCompat(system, user, max, images);
     else text = await viaKey(system, user, max, images);
     return json ? extractJson(text) : text;
   }
@@ -1360,6 +1612,48 @@ Return {"title":"...","summary":"one sentence","facts":[{"text":"...","origin":"
   }
 
   window.AI = {
+    CX_PROVIDERS,
+    cx: () => ({
+      provider: state.cx.provider,
+      base: state.cx.base,
+      model: state.cx.model,
+      hasKey: !!state.cxKey,
+      remembered: state.cxRemember,
+      defaultBase: cxProvider().base,
+      local: cxLocal(),
+    }),
+    setCx(o) {
+      if (o.provider != null) {
+        state.cx.provider = CX_PROVIDERS.some((p) => p.id === o.provider)
+          ? o.provider
+          : "custom";
+        state.cx.base = "";
+      }
+      if (o.base != null)
+        state.cx.base =
+          String(o.base).trim() === cxProvider().base
+            ? ""
+            : String(o.base).trim();
+      if (o.model != null) state.cx.model = String(o.model).trim();
+      persist();
+    },
+    setCxKey(key, remember) {
+      state.cxKey = String(key || "").trim();
+      state.cxRemember = !!remember;
+      try {
+        localStorage.removeItem(CX_KEY);
+        sessionStorage.removeItem(CX_KEY);
+        if (state.cxKey)
+          (state.cxRemember ? localStorage : sessionStorage).setItem(
+            CX_KEY,
+            state.cxKey,
+          );
+      } catch (e) {
+        /* storage blocked */
+      }
+    },
+    cxModels,
+    cxBaseOk,
     MODELS,
     ALIASES,
     MOTIFS,
@@ -1372,7 +1666,11 @@ Return {"title":"...","summary":"one sentence","facts":[{"text":"...","origin":"
     mode: () => state.mode,
     setMode(m) {
       state.mode =
-        m === "key" || m === "openrouter" || m === "codex" || TOOLS[m]
+        m === "key" ||
+        m === "openrouter" ||
+        m === "codex" ||
+        m === "compat" ||
+        TOOLS[m]
           ? m
           : "signin";
       persist();

@@ -433,5 +433,169 @@ check("a made-up path is not found", r.status === 404);
   check("only GET", r.status === 405);
 }
 
+/* MCP server */
+{
+  const rpc = (body, headers = {}, env = { ASSETS }) =>
+    worker.fetch(
+      new Request(O + "/api/mcp", {
+        method: "POST",
+        headers: Object.assign({ "content-type": "application/json" }, headers),
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }),
+      env,
+    );
+  let r = await rpc({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "t", version: "1" },
+    },
+  });
+  let j = await r.json();
+  check(
+    "MCP initialize answers with tools capability",
+    r.status === 200 &&
+      j.result.protocolVersion === "2025-03-26" &&
+      j.result.capabilities.tools &&
+      j.result.serverInfo.name === "mitto-studio",
+  );
+  r = await rpc({ jsonrpc: "2.0", method: "notifications/initialized" });
+  check(
+    "a notification gets 202 and no body",
+    r.status === 202 && (await r.text()) === "",
+  );
+  r = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+  j = await r.json();
+  check(
+    "lists three tools",
+    j.result.tools.map((t) => t.name).join(",") ===
+      "read_brand_site,score_hooks,send_script_to_studio",
+  );
+  r = await rpc({
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: { name: "read_brand_site", arguments: { url: "papersdone.in" } },
+  });
+  j = await r.json();
+  check(
+    "read_brand_site reads the site through the same safe reader",
+    !j.result.isError &&
+      j.result.structuredContent.profile.url === "https://www.papersdone.in/" &&
+      j.result.structuredContent.siteBasics.of === 10 &&
+      j.result.structuredContent.aiReaders.bots.find((b) => b.bot === "GPTBot")
+        .allowed === false,
+    JSON.stringify(j).slice(0, 300),
+  );
+  r = await rpc({
+    jsonrpc: "2.0",
+    id: 4,
+    method: "tools/call",
+    params: {
+      name: "read_brand_site",
+      arguments: { url: "https://10.0.0.1/" },
+    },
+  });
+  j = await r.json();
+  check(
+    "read_brand_site refuses a private address as a tool error",
+    j.result.isError === true,
+  );
+  r = await rpc({
+    jsonrpc: "2.0",
+    id: 5,
+    method: "tools/call",
+    params: {
+      name: "score_hooks",
+      arguments: {
+        hooks: [
+          "Hi everyone, today we talk visas",
+          "3 visa mistakes you make before biometrics",
+        ],
+      },
+    },
+  });
+  j = await r.json();
+  check(
+    "score_hooks ranks the stronger hook first",
+    j.result.structuredContent.hooks[0].hook.startsWith("3 visa") &&
+      j.result.structuredContent.hooks[0].score >
+        j.result.structuredContent.hooks[1].score,
+  );
+  r = await rpc({
+    jsonrpc: "2.0",
+    id: 6,
+    method: "tools/call",
+    params: {
+      name: "send_script_to_studio",
+      arguments: {
+        title: "Spain visa ✓",
+        hook: "Your Spain visa got refused?",
+        body: ["Here's why.", "Fix the bank statement."],
+        cta: "Comment SPAIN",
+      },
+    },
+  });
+  j = await r.json();
+  const link = j.result.structuredContent.link;
+  const data = JSON.parse(
+    Buffer.from(
+      link.split("#import=")[1].replace(/-/g, "+").replace(/_/g, "/"),
+      "base64",
+    ).toString("utf8"),
+  );
+  check(
+    "send_script_to_studio gives a Studio link that carries the script",
+    link.startsWith(O + "/#import=") &&
+      data.title === "Spain visa ✓" &&
+      data.body.length === 2 &&
+      data.cta === "Comment SPAIN",
+  );
+  r = await rpc({
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/call",
+    params: { name: "nope", arguments: {} },
+  });
+  j = await r.json();
+  check("unknown tool is a JSON-RPC error", j.error && j.error.code === -32602);
+  r = await rpc({ jsonrpc: "2.0", id: 8, method: "resources/list" });
+  j = await r.json();
+  check(
+    "unknown method is method-not-found",
+    j.error && j.error.code === -32601,
+  );
+  r = await rpc("{bad json");
+  check(
+    "bad JSON is a parse error",
+    r.status === 400 && (await r.json()).error.code === -32700,
+  );
+  r = await worker.fetch(new Request(O + "/api/mcp"), { ASSETS });
+  check("GET is refused", r.status === 405);
+  r = await rpc(
+    { jsonrpc: "2.0", id: 9, method: "ping" },
+    { origin: "https://evil.example" },
+  );
+  check("another website's page can't call it", r.status === 403);
+  r = await rpc(
+    { jsonrpc: "2.0", id: 10, method: "ping" },
+    {},
+    { ASSETS, MCP_TOKEN: "s3cret" },
+  );
+  check("with MCP_TOKEN set, a call without it is refused", r.status === 401);
+  r = await rpc(
+    { jsonrpc: "2.0", id: 11, method: "ping" },
+    { authorization: "Bearer s3cret" },
+    { ASSETS, MCP_TOKEN: "s3cret" },
+  );
+  check(
+    "with the token it answers",
+    r.status === 200 && (await r.json()).result,
+  );
+}
+
 console.log(failed ? `\n${failed} failed` : "\nall worker checks passed");
 process.exit(failed ? 1 : 0);

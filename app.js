@@ -7656,7 +7656,7 @@
         : "";
       body = `<div class="row">${v}<span class="muted small">${esc(kn.model || "")} · ${new Date(kn.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span></div>${kn.says ? `<p>“${esc(kn.says)}”</p>` : ""}${rec}${comp}`;
     }
-    return `<section class="panel brwide"><div class="ph"><h3>What AI says about you</h3>${btn}</div><p class="muted small">Asks your connected AI (${esc(label || "connect Claude or OpenRouter on the left")}) what it knows about ${esc(k.name || "your brand")} and whom it recommends for your buyer question. It answers from what it learned, not a live web search, so treat it as a signal.</p>${fields}${body}<p class="note" id="brKnowsMsg"></p></section>`;
+    return `<section class="panel brwide"><div class="ph"><h3>What AI says about you</h3>${btn}</div><p class="muted small">Asks your connected AI (${esc(label || "connect an AI on the left")}) what it knows about ${esc(k.name || "your brand")} and whom it recommends for your buyer question. It answers from what it learned, not a live web search, so treat it as a signal.</p>${fields}${body}<p class="note" id="brKnowsMsg"></p></section>`;
   }
   function viewBrand() {
     const k = B();
@@ -7929,7 +7929,7 @@
     if (brandBusy) return;
     brandFromForm();
     if (!AI.configured()) {
-      noteTo("#brKnowsMsg", "Connect Claude or OpenRouter first (left side).", "bad");
+      noteTo("#brKnowsMsg", "Connect an AI first (left side).", "bad");
       return;
     }
     brandBusy = "knows";
@@ -8317,6 +8317,87 @@
         renderRailCards();
       });
   }
+  /* Any LLM: OpenAI, Gemini, Groq, DeepSeek, Mistral, Ollama or any OpenAI-compatible address */
+  function renderCompat() {
+    const c = AI.cx(),
+      box = $("#aiCxBox");
+    const prov = AI.CX_PROVIDERS.find((p) => p.id === c.provider) || AI.CX_PROVIDERS[0];
+    box.innerHTML = `<div class="state ${AI.mode() === "compat" && AI.configured() ? "ok" : ""}">${svg("sparkles", 16)}<div><b>Use any LLM</b><span>Any provider that speaks the OpenAI chat format. Your key stays in this browser and goes only to the provider. For hundreds of models with one sign-in, OpenRouter is easier.</span></div></div>
+      <label>Provider<select id="cxProv">${AI.CX_PROVIDERS.map((p) => `<option value="${p.id}" ${p.id === prov.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+      <label>Address<input id="cxBase" type="url" spellcheck="false" autocomplete="off" value="${esc(c.base || c.defaultBase)}" placeholder="https://…/v1"/></label>
+      ${prov.local ? '<p class="muted small">Runs on this computer, so no key is needed. Start Ollama with OLLAMA_ORIGINS set to this site\u2019s address so the browser may call it.</p>' : `<label>API key<input id="cxKey" type="password" autocomplete="off" spellcheck="false" placeholder="${c.hasKey ? "Key saved. Paste a new one to replace it." : "Paste your " + esc(prov.name.split(" (")[0]) + " API key"}"/></label><label class="check"><input id="cxRemember" type="checkbox" ${c.remembered ? "checked" : ""}/> Remember this key on this device</label>`}
+      <label>Model<input id="cxModel" type="text" list="cxModels" spellcheck="false" autocomplete="off" value="${esc(c.model)}" placeholder="${esc(prov.hint)}"/><datalist id="cxModels"></datalist></label>
+      <div class="row end"><button type="button" class="btn" id="cxList">List models</button>${c.hasKey ? '<button type="button" class="btn ghost" id="cxForget">Remove key</button>' : ""}<button type="button" class="btn primary" id="cxTest">Test</button></div>`;
+    const saveForm = () => {
+      AI.setCx({ base: $("#cxBase").value, model: $("#cxModel").value });
+      const k = $("#cxKey");
+      if (k && k.value.trim()) {
+        AI.setCxKey(k.value, $("#cxRemember").checked);
+        k.value = "";
+      }
+    };
+    $("#cxProv").onchange = (e) => {
+      AI.setCx({ provider: e.target.value, model: "" });
+      apiMsg("");
+      renderCompat();
+      renderRailCards();
+    };
+    $("#cxList").onclick = async (e) => {
+      saveForm();
+      const btn = e.currentTarget;
+      busy(btn, true, "Listing…");
+      try {
+        const names = await AI.cxModels();
+        $("#cxModels").innerHTML = names
+          .slice(0, 300)
+          .map((n) => `<option value="${esc(n)}"></option>`)
+          .join("");
+        apiMsg(
+          names.length
+            ? `${names.length} models found. Pick one in the Model box.`
+            : "The provider listed no models. Type the model name.",
+          names.length ? "ok" : "",
+        );
+        $("#cxModel").focus();
+      } catch (err) {
+        apiMsg(err.message, "bad");
+      } finally {
+        busy(btn, false);
+      }
+    };
+    $("#cxTest").onclick = async (e) => {
+      saveForm();
+      if (!AI.cxBaseOk($("#cxBase").value.trim() || prov.base)) {
+        apiMsg("Set the address: https://… or http://localhost for a model on this computer.", "bad");
+        return;
+      }
+      if (!$("#cxModel").value.trim()) {
+        apiMsg("Type a model name, or press List models.", "bad");
+        return;
+      }
+      const btn = e.currentTarget;
+      busy(btn, true, "Testing…");
+      apiMsg("Asking the model to say OK…");
+      try {
+        AI.setMode("compat");
+        await AI.test();
+        apiMsg(`Connected. ${AI.label()} answered.`, "ok");
+        renderAiTabs();
+        applyAiChange();
+      } catch (err) {
+        apiMsg(err.message, "bad");
+      } finally {
+        busy(btn, false);
+      }
+    };
+    if ($("#cxForget"))
+      $("#cxForget").onclick = () => {
+        AI.setCxKey("", false);
+        apiMsg("Key removed from this browser.");
+        renderCompat();
+        applyAiChange();
+      };
+  }
   function renderAiTabs() {
     const m = AI.mode();
     $$("#aiTabs [data-mode]").forEach((b) =>
@@ -8325,9 +8406,11 @@
     $("#aiSignin").hidden = m !== "signin";
     $("#aiKeyBox").hidden = m !== "key";
     $("#aiOrBox").hidden = m !== "openrouter";
+    $("#aiCxBox").hidden = m !== "compat";
     $("#aiCodexBox").hidden = m !== "codex";
     $("#aiToolBox").hidden = !AI.TOOLS[m];
     if (m === "openrouter") renderOpenRouter();
+    if (m === "compat") renderCompat();
     if (m === "codex") renderCodex();
     if (AI.TOOLS[m]) renderTool();
     const hn = $("#aiHostNote");
@@ -9036,6 +9119,40 @@
     renderRailCards();
     if (AI.configured() && onStage("production")) render();
   });
+  /* a script handed over by an AI through Studio's MCP server (send_script_to_studio): /#import=<base64url JSON> */
+  (function importFromLink() {
+    const m = /^#import=([A-Za-z0-9_-]{8,12000})$/.exec(location.hash || "");
+    if (!m) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    try {
+      const bin = atob(m[1].replace(/-/g, "+").replace(/_/g, "/"));
+      const j = JSON.parse(
+        new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))),
+      );
+      const line = (t, n) =>
+        String(t == null ? "" : t)
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, n);
+      const hook = line(j.hook, 300),
+        body = (Array.isArray(j.body) ? j.body : [])
+          .map((b) => line(b, 600))
+          .filter(Boolean)
+          .slice(0, 20),
+        cta = line(j.cta, 300);
+      if (j.v !== 1 || !hook || !body.length) throw new Error("bad");
+      const blocks = [{ type: "hook", text: hook }]
+        .concat(body.map((t) => ({ type: "body", text: t })))
+        .concat(cta ? [{ type: "comment", text: cta }] : []);
+      addScript(
+        scriptFrom(blocks, line(j.title, 120) || "Script from AI", "From AI (MCP)"),
+      );
+      go(STAGES.findIndex((x) => x.id === "script"));
+      toast("Script added from your AI. Check it, then make the video.");
+    } catch (e) {
+      toast("That script link couldn’t be read.");
+    }
+  })();
   if (document.fonts && document.fonts.ready)
     document.fonts.ready.then(moveGlider);
 })();

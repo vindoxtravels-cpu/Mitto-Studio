@@ -24,6 +24,7 @@ Run all tests after any change; they must all pass. There is no build step and n
 | AI clients | `ai.js` (Claude via helper or key, OpenRouter OAuth, Codex) |
 | Instagram + publishing | `instagram.js`, `social.js` |
 | Compete (competitors, Meta ad results) | `rivals.js` (pure logic, unit-tested), `viewCompete` in `app.js` |
+| MCP server (`/api/mcp`) | `mcp.js` (imports `brand.js`, `tools.js`), routed in `worker.js` |
 | Brand (site reader, site basics, AI readers, AI check, several brands) | `brand.js` (pure logic, unit-tested), `viewBrand` in `app.js`, `/api/site` in `worker.js` |
 | Own-video tools | `captions.js`, `cloud.js`, `compress.js`, `indic.js`, `frames.js`, `clips.js`, `refstyle.js` |
 | Templates | `templates.js` and `THEMES`/`FORMATS` in `video.js` |
@@ -43,6 +44,7 @@ Run all tests after any change; they must all pass. There is no build step and n
 8. **Do not add personal data** (names, emails) to requests sent to outside services.
 
 ## Known pitfalls
+- The MCP server (`mcp.js`) must stay stateless and read-only: it never touches anyone's saved data, reuses `siteData` for site reads, refuses other websites' Origins, and requires `Authorization: Bearer` when the `MCP_TOKEN` secret is set. Any LLM (`compat` mode in `ai.js`) only accepts https addresses or http on localhost.
 - The Brand page's `/api/site` must keep refusing IP addresses, local names, other ports and logins in the address, and re-check every redirect (`siteHostOk` in `worker.js`, covered by `tests/worker.test.mjs`). Switching brands swaps only `Brand.BRAND_KEYS` (handle, niche, kb, brand, compete); call `fixBrandParts()` after a switch.
 - `ai.js` defines `const URL` (the Anthropic address), shadowing the global: use `window.URL`.
 - Composio replies come under `data_preview`, `data` or `response_data`: normalise, and show real per-tool errors instead of zeros.
