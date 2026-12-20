@@ -47,6 +47,7 @@ python3 tests/helper_check.py
 All of the above passed on 2026-12-16 (branch `real-video-follows-voice`).
 
 ## Not verified (say so plainly)
+- MCP server and Any LLM (Dec 20): MCP tested by calling the Worker (and the Wrangler bundle) with JSON-RPC in Node, not yet from Claude or ChatGPT as a connector. Any LLM tested against a stand-in provider; real providers' browser access (CORS) is untested and varies.
 - Brand page (Dec 20): `brand.js` unit-tested, `/api/site` tested with stand-ins, and the page clicked through in jsdom against the real Worker code with a stand-in site (read, use in scripts, add brand, switch back). Not run in a real browser or against live sites from the Worker; the AI check is not run against a live model. Colours and fonts come from the HTML and CSS, not a screenshot, so a colour that only appears in the logo image is missed.
 - Day plan style (Dec 15): rendered end to end in Node with the real `video.js` and `dayplan.js` (frames and baked audio). Not run in a real browser or against a live Claude call for `AI.dayplan`.
 - Real Composio / Instagram / LinkedIn / Facebook / X flows with the user's accounts: tested against stand-ins plus reaching the real sign-in pages only.

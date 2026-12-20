@@ -343,6 +343,20 @@ Both tabs use the same read-only allow-list in `instagram.js` (`IG.read`), and t
 
 Logic is in `brand.js`, tested in `tests/brand.test.js`; the route is covered in `tests/worker.test.mjs`. Reading a site needs the deployed Worker: the local helper doesn't serve `/api/site` yet.
 
+## MCP server: use Mitto Studio from Claude, ChatGPT or any AI app
+
+Studio's Worker is also an MCP server at `https://<your Studio address>/api/mcp` (Streamable HTTP, JSON replies, no sessions). Add it as a custom connector in Claude (Settings → Connectors), in Claude Code (`claude mcp add --transport http mitto-studio https://<your Studio address>/api/mcp`), in ChatGPT, Cursor or any MCP client. Its tools:
+
+- **read_brand_site**: reads a public homepage into a brand profile (name, tagline, colours, fonts, logo, services, ₹ prices, contact links, social profiles), the 10 site basics and the AI readers in robots.txt, through the same safe reader as the Brand page.
+- **score_hooks**: scores hook lines 0 to 100 with Studio's hook rules and names each one's pattern, best first.
+- **send_script_to_studio**: turns a script (title, hook, lines, closing call to action) into a link. Opening the link adds the script to that browser's Studio library and opens Scripts.
+
+The server never sees or changes anyone's saved Studio data (it stays in their browser) and stores nothing. It is open by default, since its tools only read public websites and make links. To require a key, add a Worker secret `MCP_TOKEN` (`npx wrangler secret put MCP_TOKEN`); every call then needs `Authorization: Bearer <MCP_TOKEN>` (Claude Code: `--header "Authorization: Bearer …"`). Code: `mcp.js`; checks in `tests/worker.test.mjs`.
+
+## Any LLM
+
+**AI & voice → Any LLM** connects Studio to any provider that speaks the OpenAI chat format: OpenAI, Google Gemini, Groq, DeepSeek, Mistral, xAI Grok, Together AI, Perplexity, Ollama or LM Studio on your own computer, or any other OpenAI-compatible address. Pick the provider, paste its API key (kept in this browser, sent only to that provider), press **List models** or type a model name, then **Test**. Every AI feature (script import, scene direction, hooks, the Brand page's AI check) then uses that model; pictures are sent to models that can see them. No model is chosen for you, because names change often. Some providers don't accept calls from a web page; the error says so, and OpenRouter reaches most models from the browser. Ollama needs `OLLAMA_ORIGINS` set to Studio's address. Code: `viaCompat` in `ai.js`; checks in `tests/anyllm.test.js`.
+
 ## Files
 
 - `index.html`, `styles.css`: the interface
@@ -357,6 +371,7 @@ Logic is in `brand.js`, tested in `tests/brand.test.js`; the route is covered in
 - `_headers`: no-cache and cross-origin isolation headers. `package.json`: dev tooling only (formatting); the app has no build step
 - `social.js`: publishing to Instagram, LinkedIn, Facebook and X through Composio
 - `worker.js`, `wrangler.jsonc`, `.assetsignore`: the Cloudflare deployment and its Composio proxy
+- `mcp.js`: the MCP server at `/api/mcp` (read_brand_site, score_hooks, send_script_to_studio)
 - `post.js`: the film-look shader (dither, halftone, riso, pixel, thermal, duotone, X-ray)
 - `crt.js`, `THIRD_PARTY.md`: the CRT / VHS post-process adapted from Lemo-Opuscar (MIT) and its licence
 - `clips.js`: your cartoon clip library (IndexedDB) for the Cartoon humour format
