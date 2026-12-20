@@ -12,6 +12,8 @@
 
   /* ---------- icons ---------- */
   const ICON = {
+    globe:
+      '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
     compass:
       '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
     pen: '<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>',
@@ -105,6 +107,13 @@
       icon: "users",
       title: "See where you stand",
       sub: "Your Instagram and Meta ads next to your competitors, week by week, and what your own ads brought in.",
+    },
+    {
+      id: "brand",
+      name: "Brand",
+      icon: "globe",
+      title: "Set up your brand",
+      sub: "Read your website into a brand profile, check what search and AI see, and keep each of your brands separate.",
     },
   ];
   const FEED = [
@@ -318,6 +327,8 @@
     insightsAcct: "",
     learn: { arms: {}, log: [] },
     compete: null,
+    brand: null,
+    brands: null,
   });
   let S;
   try {
@@ -329,22 +340,30 @@
     S = defaultState();
   }
   if (!S.learn || !S.learn.arms) S.learn = { arms: {}, log: [] };
-  if (!S.compete || typeof S.compete !== "object") S.compete = {};
-  S.compete = Object.assign(
-    {
-      list: null, // null until the page first opens, then the starter list
-      history: {},
-      last: null,
-      tab: "rivals",
-      sort: "followers",
-      adsAcct: "",
-      adAccount: "",
-      adAccounts: [],
-      days: 7,
-      res: null,
-    },
-    S.compete,
-  );
+  /* the parts that belong to one brand (Brand page); run again after switching brands */
+  function fixBrandParts() {
+    if (!S.compete || typeof S.compete !== "object") S.compete = {};
+    S.compete = Object.assign(
+      {
+        list: null, // null until the page first opens, then the starter list
+        history: {},
+        last: null,
+        tab: "rivals",
+        sort: "followers",
+        adsAcct: "",
+        adAccount: "",
+        adAccounts: [],
+        days: 7,
+        res: null,
+      },
+      S.compete,
+    );
+    S.brand = Object.assign(window.Brand.blankKit(), S.brand || {});
+    if (!S.kb || !Array.isArray(S.kb.docs))
+      S.kb = { docs: [], audience: "", tone: "" };
+    if (!S.handle) S.handle = "yourbrand";
+  }
+  fixBrandParts();
   const wps = (sc) => PACES[sc.style.pace] || 2.6;
   function normalizeScript(sc) {
     sc.style = sc.style || {};
@@ -7572,6 +7591,368 @@
     if (onStage("compete")) viewCompete();
   }
 
+  /* ---------- Brand: read your website, site basics, AI readers, what AI knows, several brands ---------- */
+  let brandBusy = "";
+  const B = () => S.brand;
+  const KB_TONES = [
+    ["", "Balanced"],
+    ["friendly and simple", "Friendly"],
+    ["confident and direct", "Confident"],
+    ["professional and trustworthy", "Professional"],
+    ["playful and energetic", "Playful"],
+  ];
+  function brandSwitcher() {
+    const b = window.Brand.ensureBrands(S);
+    const opts = b.list
+      .map(
+        (x) =>
+          `<option value="${esc(x.id)}" ${x.id === b.active ? "selected" : ""}>${esc(x.id === b.active ? B().name || x.name : x.name)}</option>`,
+      )
+      .join("");
+    return `<label class="brsel"><span class="muted small">Brand</span><select id="brSel" aria-label="Brand">${opts}</select></label><button type="button" class="btn sm" id="brAdd">${svg("plus", 14)} Add brand</button>${b.list.length > 1 ? `<button type="button" class="btn sm ghost" id="brDel" title="Remove a brand you are not using now">Remove…</button>` : ""}`;
+  }
+  function basicsPanel(k) {
+    const bs = k.basics;
+    if (!bs) return "";
+    const ring = `<div class="brring" style="--p:${bs.score / bs.of}"><b>${bs.score}</b><small>/${bs.of}</small></div>`;
+    const rows = bs.checks
+      .map(
+        (c) =>
+          `<li class="${c.ok ? "ok" : "no"}"><span class="tick">${c.ok ? svg("check", 14) : svg("x", 14)}</span><span><b>${esc(c.label)}</b>${c.ok ? "" : `<small class="muted">${esc(c.tip)}</small>`}</span></li>`,
+      )
+      .join("");
+    return `<section class="panel"><div class="ph"><h3>Site basics</h3>${ring}</div><p class="muted small">${bs.score} of ${bs.of} basics that help search engines and AI read ${esc(window.Brand.hostOf(k.site))}.</p><ul class="brchecks">${rows}</ul></section>`;
+  }
+  function readersPanel(k) {
+    const r = k.readers;
+    if (!r) return "";
+    const n = r.bots.filter((b) => b.allowed).length;
+    return `<section class="panel"><div class="ph"><h3>AI readers</h3><span class="chip ${n === r.bots.length ? "good" : "hot"}">${n} of ${r.bots.length} let in</span></div><p class="muted small">${r.found ? "From your robots.txt: which AI and search crawlers may read your homepage." : "Your site has no robots.txt, so every crawler may read it."}</p><ul class="brchecks">${r.bots
+      .map(
+        (b) =>
+          `<li class="${b.allowed ? "ok" : "no"}"><span class="tick">${b.allowed ? svg("check", 14) : svg("x", 14)}</span><span><b>${esc(b.label)}</b><small class="muted">${esc(b.id)} · ${b.allowed ? "let in" : "blocked"}</small></span></li>`,
+      )
+      .join("")}</ul></section>`;
+  }
+  function knowsPanel(k) {
+    const kn = k.knows;
+    const label = AI.configured() ? AI.label() : "";
+    const q = esc(k.question || window.Brand.marketQuestion(k));
+    const btn = `<button type="button" class="btn ${kn ? "" : "primary"}" id="brKnows" ${brandBusy ? "disabled" : ""}>${brandBusy === "knows" ? '<span class="spin"></span> Asking…' : `${svg("sparkles", 16)} ${kn ? "Ask again" : "Ask " + (label || "the AI")}`}</button>`;
+    const fields = `<div class="row"><label style="flex:2">What you offer <small class="muted">(for the buyer question)</small><input id="brCat" type="text" value="${esc(k.category)}" placeholder="e.g. PAN, passport and GST document services" /></label><label style="flex:1">Country<input id="brCountry" type="text" value="${esc(k.country || "India")}" /></label></div><p class="muted small">Buyer question: “${q}”</p>`;
+    let body = "";
+    if (kn) {
+      const v =
+        kn.verdict === "knows"
+          ? '<span class="chip good">Knows you</span>'
+          : kn.verdict === "unknown"
+            ? '<span class="chip hot">Doesn’t know you</span>'
+            : '<span class="chip">Knows, unclear</span>';
+      const rec = kn.recommends.length
+        ? `<div class="lab">Whom it recommends</div><ol class="brrec">${kn.recommends.map((r, i) => `<li class="${kn.named === i + 1 ? "me" : ""}">${esc(r)}</li>`).join("")}</ol><p class="small ${kn.named ? "" : "muted"}">${kn.named ? `You are named at #${kn.named}.` : `${esc(k.name || "You")} isn’t named yet.`}</p>`
+        : "";
+      const comp = kn.competitors.length
+        ? `<div class="lab">Competitors it names</div><div class="brcomp">${kn.competitors.map((c, i) => `<span class="chip">${esc(c.name)}${c.site ? ` <small class="muted">${esc(c.site)}</small>` : ""}<button type="button" class="linkish" data-brcomp="${i}" title="Add to the Compete list">+ Compete</button></span>`).join("")}</div>`
+        : "";
+      body = `<div class="row">${v}<span class="muted small">${esc(kn.model || "")} · ${new Date(kn.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span></div>${kn.says ? `<p>“${esc(kn.says)}”</p>` : ""}${rec}${comp}`;
+    }
+    return `<section class="panel brwide"><div class="ph"><h3>What AI says about you</h3>${btn}</div><p class="muted small">Asks your connected AI (${esc(label || "connect Claude or OpenRouter on the left")}) what it knows about ${esc(k.name || "your brand")} and whom it recommends for your buyer question. It answers from what it learned, not a live web search, so treat it as a signal.</p>${fields}${body}<p class="note" id="brKnowsMsg"></p></section>`;
+  }
+  function viewBrand() {
+    const k = B();
+    const read = !!k.readAt;
+    const goals = window.Brand.GOALS.map(
+      ([id, l]) =>
+        `<button type="button" data-brgoal="${id}" class="${k.goal === id ? "on" : ""}">${esc(l)}</button>`,
+    ).join("");
+    const chans = window.Brand.CHANNELS.map(
+      (c) =>
+        `<label class="brchan"><input type="checkbox" data-brchan="${esc(c)}" ${k.channels.includes(c) ? "checked" : ""}/> ${esc(c)}</label>`,
+    ).join("");
+    const sw = (k.colours.length ? k.colours : ["#6d28d9"])
+      .map(
+        (c, i) =>
+          `<label class="brsw" title="Change this colour"><input type="color" data-brcol="${i}" value="${esc(c)}"/><code>${esc(c)}</code></label>`,
+      )
+      .join("");
+    const logo = k.logo
+      ? `<img class="brlogo" src="${esc(k.logo)}" alt="Logo found on the site" referrerpolicy="no-referrer" crossorigin="anonymous" onerror="this.hidden=true"/>`
+      : '<div class="brlogo empty muted small">No logo yet</div>';
+    const logoPick =
+      k.logos && k.logos.length > 1
+        ? `<div class="row brlogos">${k.logos.map((u, i) => `<button type="button" class="brlogopick ${u === k.logo ? "on" : ""}" data-brlogo="${i}" title="Use this picture"><img src="${esc(u)}" alt="" referrerpolicy="no-referrer" crossorigin="anonymous" onerror="this.parentNode.hidden=true"/></button>`).join("")}</div>`
+        : "";
+    const offers =
+      read && (k.services.length || k.prices.length)
+        ? `<section class="panel"><div class="ph"><h3>What your site offers</h3></div>${k.services.length ? `<div class="lab">Sections and services</div><div class="brcomp">${k.services.map((x) => `<span class="chip">${esc(x)}</span>`).join("")}</div>` : ""}${k.prices.length ? `<div class="lab">Prices on the site</div><ul class="brprices">${k.prices.map((p) => `<li><span>${esc(p.label || "Price")}</span><b>₹${p.amount.toLocaleString("en-IN")}</b></li>`).join("")}</ul>` : ""}${k.links ? `<div class="lab">Ways to reach you</div><p class="small">${[k.links.whatsapp && "WhatsApp", k.links.phone && "Phone", k.links.email && "Email"].filter(Boolean).join(" · ") || '<span class="muted">No WhatsApp, phone or email link found on the homepage.</span>'}${Object.keys(k.links.social || {}).length ? ` · Social: ${Object.keys(k.links.social).map((s) => esc(s)).join(", ")}` : ' · <span class="muted">No social profiles linked</span>'}</p>` : ""}</section>`
+        : "";
+    $("#view").innerHTML = `
+      <div class="toolbar">${brandSwitcher()}<span class="spacer"></span>${read ? `<span class="chip live"><i class="dot"></i> Read ${new Date(k.readAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>` : ""}</div>
+      <section class="panel brread">
+        <div class="ph"><h3>Your website</h3></div>
+        <div class="row"><input id="brSite" type="url" inputmode="url" autocomplete="off" placeholder="yourcompany.com" value="${esc(k.site ? window.Brand.hostOf(k.site) : "")}" style="flex:1;min-width:220px"/><button type="button" class="btn primary" id="brRead" ${brandBusy ? "disabled" : ""}>${brandBusy === "read" ? '<span class="spin"></span> Reading…' : `${svg("globe", 16)} ${read ? "Read again" : "Read my site"}`}</button></div>
+        <p class="muted small">Studio reads your public homepage, its stylesheets and robots.txt, then fills in your brand below. Nothing is posted.</p>
+        <p class="note" id="brMsg"></p>
+      </section>
+      <div class="brgrid">
+        <section class="panel brwide">
+          <div class="ph"><h3>Brand profile</h3><div class="row"><button type="button" class="btn" id="brKb">${svg("layers", 16)} Use in scripts</button><button type="button" class="btn primary" id="brSave">${svg("check", 16)} Save</button></div></div>
+          <div class="brkit">
+            <div class="brkitlogo">${logo}${logoPick}</div>
+            <div class="brkitfields">
+              <label>Brand name<input id="brName" type="text" value="${esc(k.name)}"/></label>
+              <label>Tagline<input id="brTag" type="text" value="${esc(k.tagline)}"/></label>
+              <label>What you do<textarea id="brAbout" rows="2">${esc(k.about)}</textarea></label>
+              <div class="row"><label style="flex:2">Who it’s for<input id="brAud" type="text" value="${esc(k.audience || S.kb.audience || "")}" placeholder="e.g. Families and small businesses who need government papers sorted"/></label><label style="flex:1">Tone<select id="brTone">${KB_TONES.map(([v, l]) => `<option value="${esc(v)}" ${(k.tone || S.kb.tone || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+              <div class="row"><label style="flex:1">Post language<input id="brLang" type="text" value="${esc(k.language)}" list="brLangs"/></label><datalist id="brLangs"><option>English</option><option>Hinglish</option><option>Hindi</option><option>Tamil</option><option>Kannada</option><option>Telugu</option><option>Malayalam</option></datalist><label style="flex:1">Fonts<input id="brFonts" type="text" value="${esc(k.fonts.join(", "))}" placeholder="Headings, body"/></label></div>
+              <div class="lab">Colours</div><div class="row brsws">${sw}</div>
+              <div class="lab">Goal right now</div><div class="seg wrap">${goals}</div>
+              <div class="lab">Where you post</div><div class="row">${chans}</div>
+            </div>
+          </div>
+          <p class="note" id="brSaveMsg"></p>
+        </section>
+        ${offers}
+        ${basicsPanel(k)}
+        ${readersPanel(k)}
+        ${read ? knowsPanel(k) : ""}
+      </div>`;
+    bindBrand();
+  }
+  function brandFromForm() {
+    const k = B();
+    const v = (id) => ($(id) ? $(id).value.trim() : "");
+    const ed = (k.edited = k.edited || {});
+    [
+      ["name", "#brName"],
+      ["tagline", "#brTag"],
+      ["about", "#brAbout"],
+      ["audience", "#brAud"],
+      ["language", "#brLang"],
+    ].forEach(([f, id]) => {
+      const nv = v(id);
+      if (nv !== (k[f] || "")) ed[f] = true;
+      k[f] = nv;
+    });
+    k.tone = $("#brTone") ? $("#brTone").value : k.tone;
+    const f = v("#brFonts")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    if (f.join(",") !== k.fonts.join(",")) ed.fonts = true;
+    k.fonts = f;
+    if ($("#brCat")) k.category = v("#brCat");
+    if ($("#brCountry")) k.country = v("#brCountry") || "India";
+  }
+  function bindBrand() {
+    const k = B();
+    $("#brSel").onchange = (e) => {
+      brandFromForm();
+      if (window.Brand.switchBrand(S, e.target.value)) {
+        fixBrandParts();
+        save();
+        render();
+        toast(`Now working on ${B().name || "this brand"}`);
+      }
+    };
+    $("#brAdd").onclick = () => {
+      const name = prompt("Name of the new brand (for example DigiDocs India)");
+      if (!name || !name.trim()) return;
+      brandFromForm();
+      const id = window.Brand.addBrand(S, name.trim());
+      window.Brand.switchBrand(S, id);
+      fixBrandParts();
+      save();
+      render();
+      toast(`Added ${name.trim()}. Read its website to fill it in.`);
+    };
+    if ($("#brDel"))
+      $("#brDel").onclick = () => {
+        const b = S.brands;
+        const others = b.list.filter((x) => x.id !== b.active);
+        const name = prompt(
+          `Type the name of the brand to remove (it can't be the one open now):\n${others.map((x) => x.name).join("\n")}`,
+        );
+        const hit = others.find(
+          (x) => name && x.name.toLowerCase() === name.trim().toLowerCase(),
+        );
+        if (!hit) return;
+        if (
+          confirm(
+            `Remove ${hit.name} and its saved profile, notes and competitors from this browser?`,
+          ) &&
+          window.Brand.removeBrand(S, hit.id)
+        ) {
+          save();
+          viewBrand();
+          toast(`Removed ${hit.name}`);
+        }
+      };
+    $("#brRead").onclick = readBrandSite;
+    $("#brSite").onkeydown = (e) => {
+      if (e.key === "Enter") readBrandSite();
+    };
+    $$("[data-brgoal]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          brandFromForm();
+          k.goal = b.dataset.brgoal;
+          save();
+          viewBrand();
+        }),
+    );
+    $$("[data-brchan]").forEach(
+      (c) =>
+        (c.onchange = () => {
+          k.channels = $$("[data-brchan]")
+            .filter((x) => x.checked)
+            .map((x) => x.dataset.brchan);
+          save();
+        }),
+    );
+    $$("[data-brcol]").forEach(
+      (c) =>
+        (c.oninput = () => {
+          const i = +c.dataset.brcol;
+          if (!k.colours.length) k.colours = ["#6d28d9"];
+          k.colours[i] = c.value;
+          (k.edited = k.edited || {}).colours = true;
+          c.nextElementSibling.textContent = c.value;
+          save();
+        }),
+    );
+    $$("[data-brlogo]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          brandFromForm();
+          k.logo = k.logos[+b.dataset.brlogo] || k.logo;
+          (k.edited = k.edited || {}).logo = true;
+          save();
+          viewBrand();
+        }),
+    );
+    $("#brSave").onclick = () => {
+      brandFromForm();
+      save();
+      noteTo("#brSaveMsg", "Saved.", "ok");
+    };
+    $("#brKb").onclick = () => {
+      brandFromForm();
+      const n = window.Brand.kbNote(k);
+      const at = S.kb.docs.findIndex((d) => d.brand === true);
+      const doc = { id: at >= 0 ? S.kb.docs[at].id : uid(), title: n.title, text: n.text, brand: true };
+      const others = S.kb.docs.reduce((t, d, i) => t + (i === at ? 0 : d.text.length), 0);
+      if (others + n.text.length > 60000) {
+        noteTo("#brSaveMsg", "The knowledge base is full (60,000 characters). Remove a note first.", "bad");
+        return;
+      }
+      if (at >= 0) S.kb.docs[at] = doc;
+      else S.kb.docs.unshift(doc);
+      if (k.audience) S.kb.audience = k.audience;
+      S.kb.tone = k.tone || "";
+      if (k.name && (!S.niche || S.niche === "SaaS founders"))
+        S.niche = k.category || k.about.slice(0, 60) || S.niche;
+      save();
+      noteTo("#brSaveMsg", `Saved. Scripts now use ${k.name || "this brand"}’s profile from the knowledge base.`, "ok");
+    };
+    if ($("#brKnows")) $("#brKnows").onclick = askBrandKnows;
+    if ($("#brCat"))
+      $("#brCat").onchange = $("#brCountry").onchange = () => {
+        brandFromForm();
+        save();
+        viewBrand();
+      };
+    $$("[data-brcomp]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          const c = k.knows.competitors[+b.dataset.brcomp];
+          if (!c) return;
+          const list = competeList();
+          const id = Rivals.slug(c.name);
+          if (list.some((x) => x.id === id)) {
+            toast(`${c.name} is already on your Compete list`);
+            return;
+          }
+          list.push({ id, name: c.name, ig: "", site: c.site || undefined, why: "Named by AI as a competitor" });
+          save();
+          b.disabled = true;
+          b.textContent = "Added";
+          toast(`Added ${c.name} to Compete. Add its Instagram there.`);
+        }),
+    );
+  }
+  async function readBrandSite() {
+    if (brandBusy) return;
+    brandFromForm();
+    const site = window.Brand.normaliseUrl($("#brSite").value);
+    if (!site) {
+      noteTo("#brMsg", "Type your website, like yourcompany.com.", "bad");
+      return;
+    }
+    brandBusy = "read";
+    viewBrand();
+    try {
+      const res = await fetch("/api/site?url=" + encodeURIComponent(site));
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.html)
+        throw new Error(
+          j.error ||
+            (res.status === 404
+              ? "Reading a site works on the deployed Studio, not on this local copy yet."
+              : "The site didn’t answer."),
+        );
+      const p = window.Brand.parseSite(j.html, j.url, j.css);
+      const basics = window.Brand.siteBasics(p, { https: j.https, sitemap: j.sitemap });
+      const readers = window.Brand.aiReaders(j.robots);
+      const prevSite = B().site;
+      S.brand = window.Brand.fromSite(p, B(), basics, readers);
+      if (prevSite && prevSite !== S.brand.site) S.brand.knows = null;
+      const b = window.Brand.ensureBrands(S);
+      const me = b.list.find((x) => x.id === b.active);
+      if (me && S.brand.name) me.name = S.brand.name;
+      save();
+      brandBusy = "";
+      if (onStage("brand")) viewBrand();
+      noteTo(
+        "#brMsg",
+        `Read ${window.Brand.hostOf(j.url)}: ${S.brand.colours.length} colours, ${S.brand.fonts.length} fonts, ${S.brand.services.length} sections, ${S.brand.prices.length} prices. Check the profile, then press Use in scripts.`,
+        "ok",
+      );
+    } catch (e) {
+      brandBusy = "";
+      if (onStage("brand")) viewBrand();
+      noteTo("#brMsg", e.message || "Couldn’t read that site.", "bad");
+    }
+  }
+  async function askBrandKnows() {
+    if (brandBusy) return;
+    brandFromForm();
+    if (!AI.configured()) {
+      noteTo("#brKnowsMsg", "Connect Claude or OpenRouter first (left side).", "bad");
+      return;
+    }
+    brandBusy = "knows";
+    viewBrand();
+    const k = B();
+    try {
+      const pr = window.Brand.knowsPrompt(k);
+      const j = await AI.ask({ system: pr.system, user: pr.user, max: 900, json: true });
+      k.knows = Object.assign(window.Brand.parseKnows(j, k), {
+        at: Date.now(),
+        model: AI.label(),
+        question: pr.question,
+      });
+      save();
+      brandBusy = "";
+      if (onStage("brand")) viewBrand();
+    } catch (e) {
+      brandBusy = "";
+      if (onStage("brand")) viewBrand();
+      noteTo("#brKnowsMsg", e.message || "The AI didn’t answer.", "bad");
+    }
+  }
+
   const VIEWS = {
     feed: viewFeed,
     script: viewScript,
@@ -7580,6 +7961,7 @@
     analytics: viewAnalytics,
     carousels: viewCarousels,
     compete: viewCompete,
+    brand: viewBrand,
   };
 
   /* ---------- dialogs ---------- */

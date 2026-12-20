@@ -38,6 +38,41 @@ globalThis.fetch = async (url, init) => {
       status: 302,
       headers: { location: "https://evil.example/x.mp4" },
     });
+  if (String(url) === "https://papersdone.in/")
+    return new Response(null, {
+      status: 301,
+      headers: { location: "https://www.papersdone.in/" },
+    });
+  if (String(url) === "https://www.papersdone.in/")
+    return new Response(
+      '<html><head><title>Papers Done</title><link rel="stylesheet" href="/main.css"><link rel="stylesheet" href="https://cdn.other.net/x.css"></head><body><h1>Hi</h1></body></html>',
+      { status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+    );
+  if (String(url) === "https://www.papersdone.in/main.css")
+    return new Response(".a{color:#1702ac}", {
+      status: 200,
+      headers: { "content-type": "text/css" },
+    });
+  if (String(url) === "https://www.papersdone.in/robots.txt")
+    return new Response("User-agent: GPTBot\nDisallow: /", {
+      status: 200,
+      headers: { "content-type": "text/plain" },
+    });
+  if (String(url) === "https://www.papersdone.in/sitemap.xml")
+    return new Response('<?xml version="1.0"?><urlset></urlset>', {
+      status: 200,
+      headers: { "content-type": "application/xml" },
+    });
+  if (String(url) === "https://jumpy.in/")
+    return new Response(null, {
+      status: 302,
+      headers: { location: "http://169.254.169.254/latest/" },
+    });
+  if (String(url) === "https://pdf.in/")
+    return new Response("%PDF", {
+      status: 200,
+      headers: { "content-type": "application/pdf" },
+    });
   if (String(url) === "https://verba-tts.suryatk.in/api/sessions")
     return new Response(JSON.stringify({ id: "ab12".repeat(16) }), {
       status: 201,
@@ -349,6 +384,54 @@ r = await media("/m/" + key, {});
 check("an expired link is gone", r.status === 410 && !bucket.has(key));
 r = await media("/m/not-a-real-id.mp4", {});
 check("a made-up path is not found", r.status === 404);
+
+/* Brand page: reading a public homepage */
+{
+  const before = seen.length;
+  let r = await call("/api/site?url=" + encodeURIComponent("papersdone.in"));
+  const j = await r.json();
+  check(
+    "reads a homepage after a redirect, with its own stylesheet, robots and sitemap",
+    r.status === 200 &&
+      j.url === "https://www.papersdone.in/" &&
+      j.html.includes("<h1>Hi</h1>") &&
+      j.css.includes("#1702ac") &&
+      j.robots.includes("GPTBot") &&
+      j.sitemap === true,
+    JSON.stringify(j).slice(0, 200),
+  );
+  check(
+    "never fetches another site's stylesheet",
+    !seen.slice(before).some((x) => x.url.includes("cdn.other.net")),
+  );
+  for (const bad of [
+    "http://127.0.0.1/",
+    "https://localhost/",
+    "https://10.0.0.1/",
+    "https://[::1]/",
+    "https://a.b.internal/",
+    "https://user:pw@papersdone.in/",
+    "https://papersdone.in:8080/",
+    "nodots",
+  ]) {
+    r = await call("/api/site?url=" + encodeURIComponent(bad));
+    check("refuses " + bad, r.status === 400);
+  }
+  const n = seen.length;
+  r = await call("/api/site?url=jumpy.in");
+  check(
+    "a redirect to a private address is refused before it is followed",
+    r.status === 400 && !seen.slice(n).some((x) => x.url.includes("169.254")),
+  );
+  r = await call("/api/site?url=pdf.in");
+  check("a file that isn't a web page is refused", r.status === 415);
+  r = await call("/api/site?url=papersdone.in", {
+    headers: { "sec-fetch-site": "cross-site" },
+  });
+  check("other websites can't use the reader", r.status === 403);
+  r = await call("/api/site?url=papersdone.in", { method: "POST" });
+  check("only GET", r.status === 405);
+}
 
 console.log(failed ? `\n${failed} failed` : "\nall worker checks passed");
 process.exit(failed ? 1 : 0);

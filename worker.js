@@ -240,6 +240,176 @@ async function hfRelay(req, url) {
   return new Response(up.body, { status: 200, headers: h });
 }
 
+/* The Brand page reads a business's own public homepage: GET /api/site?url=example.com answers with the page's HTML
+ * (at most 1.5 MB), up to three of its own stylesheets, its robots.txt and whether it has a sitemap. Only plain public
+ * web addresses (https, a domain name, the normal port), every redirect checked again, only for this site's own pages,
+ * nothing stored. The page itself does the reading (brand.js). */
+const SITE_MAX = 1536 * 1024,
+  CSS_MAX = 400 * 1024,
+  SMALL_MAX = 64 * 1024;
+function siteHostOk(u) {
+  if (u.protocol !== "https:" || u.username || u.password) return false;
+  if (u.port && u.port !== "443") return false;
+  const h = u.hostname.toLowerCase();
+  if (!h.includes(".") || h.endsWith(".")) return false;
+  if (/^[\d.]+$/.test(h) || h.includes(":") || h.startsWith("[")) return false;
+  if (
+    /(^|\.)(localhost|local|internal|intranet|lan|home|corp|test|invalid|example|onion)$/.test(
+      h,
+    )
+  )
+    return false;
+  return /^[a-z0-9.-]+$/.test(h);
+}
+const timeout = (ms) =>
+  typeof AbortSignal !== "undefined" && AbortSignal.timeout
+    ? AbortSignal.timeout(ms)
+    : undefined;
+async function readCapped(res, max) {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const parts = [];
+  let seen = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    seen += value.byteLength;
+    parts.push(value);
+    if (seen >= max) {
+      try {
+        await reader.cancel();
+      } catch (e) {}
+      break;
+    }
+  }
+  const all = new Uint8Array(Math.min(seen, max));
+  let at = 0;
+  for (const p of parts) {
+    const take = Math.min(p.byteLength, all.length - at);
+    all.set(p.subarray(0, take), at);
+    at += take;
+    if (at >= all.length) break;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(all);
+}
+/* follow redirects by hand so each new address is checked */
+async function siteGet(start, accept) {
+  let target = start;
+  for (let hop = 0; hop < 6; hop++) {
+    if (!siteHostOk(target)) return { error: "That address is not allowed." };
+    const up = await fetch(target.toString(), {
+      redirect: "manual",
+      headers: { "user-agent": "MittoStudio-SiteReader/1.0", accept },
+      signal: timeout(10000),
+    });
+    if (up.status >= 300 && up.status < 400 && up.headers.get("location")) {
+      try {
+        target = new URL(up.headers.get("location"), target);
+      } catch (e) {
+        return { error: "Bad redirect" };
+      }
+      continue;
+    }
+    return { res: up, url: target };
+  }
+  return { error: "Too many redirects." };
+}
+async function siteRead(req, url) {
+  if (req.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  const origin = req.headers.get("origin");
+  if (
+    (origin && origin !== url.origin) ||
+    req.headers.get("sec-fetch-site") === "cross-site"
+  )
+    return json({ error: "Forbidden" }, 403);
+  let raw = (url.searchParams.get("url") || "").trim();
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) raw = "https://" + raw;
+  let start;
+  try {
+    start = new URL(raw);
+  } catch (e) {
+    return json({ error: "That doesn't look like a web address." }, 400);
+  }
+  if (start.protocol === "http:") start.protocol = "https:";
+  if (!siteHostOk(start))
+    return json(
+      { error: "Use the website's public address, like yourcompany.com." },
+      400,
+    );
+  const page = await siteGet(start, "text/html,application/xhtml+xml");
+  if (page.error) return json({ error: page.error }, 400);
+  if (!page.res.ok)
+    return json(
+      { error: `The site answered with an error (${page.res.status}).` },
+      502,
+    );
+  const type = page.res.headers.get("content-type") || "";
+  if (type && !/html|xml/i.test(type))
+    return json({ error: "That address isn't a web page." }, 415);
+  const html = await readCapped(page.res, SITE_MAX);
+  const base = page.url;
+  /* the site's own stylesheets, for its colours and fonts */
+  const sheets = [];
+  const linkRe = /<link\b[^>]*>/gi;
+  let m;
+  while ((m = linkRe.exec(html)) && sheets.length < 3) {
+    const tag = m[0];
+    if (!/rel\s*=\s*["']?[^"'>]*stylesheet/i.test(tag)) continue;
+    const href = (/href\s*=\s*["']([^"']+)["']/i.exec(tag) || [])[1];
+    if (!href) continue;
+    try {
+      const u = new URL(href.replace(/&amp;/g, "&"), base);
+      const same =
+        u.hostname === base.hostname ||
+        u.hostname.endsWith("." + base.hostname.replace(/^www\./, ""));
+      if (same && siteHostOk(u)) sheets.push(u);
+    } catch (e) {}
+  }
+  let css = "";
+  for (const u of sheets) {
+    try {
+      const r = await siteGet(u, "text/css");
+      if (r.res && r.res.ok) css += "\n" + (await readCapped(r.res, CSS_MAX));
+    } catch (e) {}
+  }
+  let robots = null;
+  try {
+    const r = await siteGet(new URL("/robots.txt", base), "text/plain");
+    if (
+      r.res &&
+      r.res.ok &&
+      !/html/i.test(r.res.headers.get("content-type") || "")
+    )
+      robots = await readCapped(r.res, SMALL_MAX);
+  } catch (e) {}
+  let sitemap = false;
+  try {
+    const r = await siteGet(new URL("/sitemap.xml", base), "application/xml");
+    if (r.res && r.res.ok) {
+      const head = (await readCapped(r.res, 4096)).trimStart();
+      sitemap = /^(<\?xml|<urlset|<sitemapindex)/i.test(head);
+    }
+  } catch (e) {}
+  if (!sitemap && robots && /^\s*sitemap\s*:/im.test(robots)) sitemap = true;
+  return new Response(
+    JSON.stringify({
+      url: base.toString(),
+      https: base.protocol === "https:",
+      html,
+      css,
+      robots,
+      sitemap,
+    }),
+    {
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      },
+    },
+  );
+}
+
 /* A finished video needs a public link before Instagram, LinkedIn or Facebook will fetch it. POST /api/media stores it
  * in the MEDIA bucket (when one is bound) for a few days and answers with its link; GET /m/<id> serves it back. */
 const MEDIA_MAX = 100 * 1024 * 1024,
@@ -374,6 +544,13 @@ export default {
         return await fetchRelay(req, url);
       } catch (e) {
         return json({ error: "Could not fetch that link." }, 502);
+      }
+    }
+    if (url.pathname === "/api/site") {
+      try {
+        return await siteRead(req, url);
+      } catch (e) {
+        return json({ error: "Could not read that website." }, 502);
       }
     }
     if (url.pathname === "/api/verba/session") {
