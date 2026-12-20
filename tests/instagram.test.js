@@ -72,6 +72,12 @@ const media = [
 ];
 function execute(t) {
   const a = t.arguments;
+  /* a long reply cut to Composio's preview, as seen live on 17 Dec 2026 */
+  if (t.tool_slug === "SCRAPECREATORS_GET_INSTAGRAM_PROFILE")
+    return {
+      successful: true,
+      data_preview: { data: { user: { pk: "1", "...": "(2 more fields)" } } },
+    };
   if (replyMode === "allFail")
     return {
       successful: false,
@@ -232,10 +238,13 @@ global.fetch = async (url, init = {}) => {
     else if (n === "COMPOSIO_REMOTE_WORKBENCH") {
       bench.push({ code: args.code_to_execute, session: args.session_id });
       const finish = /UPLOADRESULT/.test(args.code_to_execute);
+      const rivals = /MITTO_RIVALS:/.test(args.code_to_execute);
       payload = {
         successful: true,
         data: {
-          stdout: finish
+          stdout: rivals
+            ? '[INFO] Response schema…\nMITTO_RIVALS:[{"id":"atlys","c":3,"p":{"u":"atlys","f":320333},"a":[60,true]}]\n'
+            : finish
             ? "done\nUPLOADRESULT" +
               JSON.stringify({ r: { s3_url: "https://backend.composio.dev/api/v3/sl/ABC", s3key: "session_scope/k/files/abc" }, e: "" }) +
               "\n"
@@ -335,6 +344,7 @@ global.fetch = async (url, init = {}) => {
 
 require("../instagram.js");
 const IG = window.IG;
+require("../rivals.js");
 
 (async () => {
   check("starts signed out", IG.setup().signedIn === false);
@@ -701,6 +711,40 @@ const IG = window.IG;
       },
     ],
     "instagram_x",
+  );
+  const pv = (
+    await IG.read(
+      [
+        {
+          tool: "SCRAPECREATORS_GET_INSTAGRAM_PROFILE",
+          args: { handle: "atlys" },
+        },
+      ],
+      "instagram_x",
+    )
+  )[0];
+  check(
+    "a reply cut to a preview is an error, not numbers",
+    pv.ok === false && /only part of a long reply/.test(pv.error),
+    JSON.stringify(pv),
+  );
+  const nb = bench.length;
+  const mk2 = await IG.market([
+    {
+      id: "atlys",
+      ig: "atlys",
+      page: "109060671022070",
+      site: "atlys.com",
+      day: "20261217",
+    },
+  ]);
+  check(
+    "a Compete refresh is one sandbox run of the fixed script, read back from its printed line",
+    bench.length === nb + 1 &&
+      /SCRAPECREATORS_GET_INSTAGRAM_PROFILE/.test(bench[nb].code) &&
+      mk2.length === 1 &&
+      mk2[0].a[0] === 60,
+    JSON.stringify(mk2),
   );
   check(
     "public competitor numbers go through the same Composio call",

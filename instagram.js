@@ -582,6 +582,14 @@
       i++
     )
       d = d.data;
+    /* a long reply comes back as a short preview with "... (N more items)" in place of the rest: never read that as data */
+    if (
+      !cut &&
+      r.data === undefined &&
+      r.data_preview !== undefined &&
+      /"\.\.\.":|"\.\.\. \(\d+ more/.test(textOf(d))
+    )
+      cut = true;
     const failed = r.successful === false || !!r.error || cut;
     return {
       ok: !failed && d && typeof d === "object",
@@ -633,6 +641,30 @@
     return calls.map((_, i) =>
       normalize(results.find((x) => x && x.index === i) || results[i]),
     );
+  }
+  /** One Compete refresh: Rivals.script(jobs) run once in Composio's sandbox, so the full replies are read there and only
+   *  the numbers come back. Resolves the script's rows ([{ id, p, s, a, w, v, c, … }]). */
+  async function market(jobs) {
+    if (!tokens) throw signedOut();
+    if (!window.Rivals)
+      throw new IGError("Studio's Compete code didn't load. Reload the page.");
+    const out = await callTool("COMPOSIO_REMOTE_WORKBENCH", {
+      code_to_execute: window.Rivals.script(jobs),
+      thought: "Read public competitor numbers for the Compete page",
+      current_step: "READING_COMPETITORS",
+      current_step_metric: jobs.length + " accounts",
+    });
+    const d = (out && out.data) || out || {};
+    const rows =
+      window.Rivals.parseRun(typeof d.stdout === "string" ? d.stdout : "") ||
+      window.Rivals.parseRun(textOf(out));
+    if (!rows)
+      throw new IGError(
+        d.stderr || d.error
+          ? "Composio's sandbox stopped: " + snippet(d.stderr || d.error)
+          : "Composio sent a reply Studio could not read: " + snippet(out),
+      );
+    return rows;
   }
   /** Every error message found anywhere in a reply, so "1 out of 1 tools failed" comes with the real reason. */
   function collectErrors(o, depth = 0, out = []) {
@@ -1374,6 +1406,7 @@
         MARKET,
         "Read public competitor numbers and my own Meta ad results",
       ),
+    market,
     adsConnections,
     linkAds,
     uploadFile,

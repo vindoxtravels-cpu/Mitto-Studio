@@ -7058,23 +7058,69 @@
   /* ---------- Compete: you next to your competitors, and your Meta ad results (logic in rivals.js) ---------- */
   const C = () => S.compete;
   let competeBusy = "";
+  /* your connected Instagram accounts, once each, the one picked on the left first */
   const ownHandles = () => {
-    const l = IG.list()
-      .map((a) => a.username)
-      .filter(Boolean);
+    const a = IG.active(),
+      l = Rivals.uniq(
+        [a && a.username].concat(IG.list().map((x) => x.username)),
+      );
     return l.length
       ? l
       : S.handle && S.handle !== "yourbrand"
-        ? [S.handle]
+        ? Rivals.uniq([S.handle])
         : [];
   };
   function competeList() {
-    if (!Array.isArray(C().list)) {
-      C().list = Rivals.starterList(ownHandles());
+    const c = C();
+    if (!Array.isArray(c.list)) {
+      c.list = Rivals.starterList(ownHandles());
       save();
+      return c.list;
     }
-    return C().list;
+    /* drop repeated rows (one Instagram connected twice gave the same row more than once) and add newly connected accounts */
+    const seen = new Set();
+    let changed = false;
+    c.list = c.list.filter((x) => {
+      if (seen.has(x.id)) return (changed = true) && false;
+      seen.add(x.id);
+      return true;
+    });
+    const mine = new Set(
+      c.list.filter((x) => x.own).map((x) => Rivals.handleOf(x.ig)),
+    );
+    const add = Rivals.starterList(ownHandles().filter((h) => !mine.has(h)))
+      .filter((x) => x.own && !seen.has(x.id))
+      .map((x) => Object.assign(x, { why: "Your account" }));
+    /* lists saved before websites were added get the suggested competitors' websites */
+    Rivals.STARTERS.forEach((st) => {
+      const x = c.list.find((y) => y.id === Rivals.slug(st.name));
+      if (x && st.site && x.site === undefined) {
+        x.site = st.site;
+        changed = true;
+      }
+    });
+    if (add.length) {
+      const at = c.list.filter((x) => x.own).length;
+      c.list.splice(at, 0, ...add);
+      changed = true;
+    }
+    if (changed) save();
+    return c.list;
   }
+  /* the row the cards at the top are about: the Instagram account picked on the left, else your first own row */
+  const meRow = (table) => {
+    const a = IG.active(),
+      h = a && Rivals.handleOf(a.username);
+    return (
+      (h && table.find((r) => r.own && Rivals.handleOf(r.ig) === h)) ||
+      table.find((r) => r.own)
+    );
+  };
+  const inr = (usd) => "₹" + Math.max(1, Math.round(usd * 90));
+  const usCents = (usd) => {
+    const c = Math.max(1, Math.round(usd * 100));
+    return c + " US cent" + (c > 1 ? "s" : "");
+  };
   const pct = (v) =>
     v == null
       ? "n/a"
@@ -7135,8 +7181,6 @@
           ig: x.ig,
           own: !!x.own,
           why: x.why || "",
-          visits: x.visits == null ? null : x.visits,
-          visitsSource: x.visitsSource || "",
         },
       ),
     );
@@ -7146,14 +7190,15 @@
         ? prev.rows[id][k]
         : null;
     const ranked = Rivals.rank(table, c.sort);
-    const me = table.find((r) => r.own);
+    const me = meRow(table);
     const stand = me ? Rivals.standing(table, me.id) : null;
-    const cost = Rivals.cost(list);
+    const est = Rivals.estimate(list),
+      spent = last && last.lookups ? last.lookups : 0;
     const stamp = last
       ? `<span class="chip live"><i class="dot"></i> Week ${Rivals.weekKey(last.at).split("-W")[1]} · updated ${new Date(last.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span>`
       : '<span class="chip">Not refreshed yet</span>';
     const refreshBtn = `<button class="btn primary" id="rvRefresh" type="button" ${competeBusy ? "disabled" : ""}>${competeBusy === "rivals" ? '<span class="spin"></span> Reading…' : `${svg("refresh", 16)} Refresh`}</button>`;
-    const head = `<div class="toolbar">${tabs}${stamp}<span class="spacer"></span><span class="muted small" title="ScrapeCreators on Composio's instant account, billed to your Composio wallet">About $${cost.toFixed(3)} a refresh</span>${refreshBtn}</div>`;
+    const head = `<div class="toolbar">${tabs}${stamp}<span class="spacer"></span><span class="muted small cost" title="${esc(`Each refresh looks up every account's profile, latest posts, active ads and site visits: about ${est.lookups} lookups at about $0.001 (₹0.09) each, paid from your Composio wallet. Nothing is charged until you press Refresh.${spent ? ` The last refresh made ${spent} lookups.` : ""}`)}">Each refresh costs about ${inr(est.usd)} (${usCents(est.usd)})</span>${refreshBtn}</div>`;
     const place = (k) =>
       stand && stand[k] && stand[k].place
         ? `<span class="rank">#${stand[k].place}<small> of ${stand[k].of}</small></span>`
@@ -7195,6 +7240,24 @@
       `<th><button type="button" data-sort="${k}" class="${c.sort === k ? "on" : ""}" title="Rank by ${l.toLowerCase()}">${l}${c.sort === k ? " ▾" : ""}</button></th>`;
     const cell = (r, k, text, ch) =>
       `<td class="num ${c.sort === k ? "sorted" : ""}"><span>${text}</span>${ch || ""}${c.sort === k ? bar(r, k) : ""}</td>`;
+    const siteBtn = (r, text) =>
+      `<button type="button" class="linkish" data-site="${esc(r.id)}" title="Change the website for ${esc(r.name)}">${esc(text)}</button>`;
+    const visitsCell = (r) => {
+      const site = r.site || "";
+      if (r.visits != null)
+        return cell(
+          r,
+          "visits",
+          fmt(r.visits),
+          signedChange(Rivals.change(r.visits, r.visitsPrev)) +
+            `<small>${siteBtn(r, site)}</small>`,
+        );
+      if (site && last && r.tracked === false)
+        return `<td class="num visits"><span class="muted" title="Similarweb has no estimate for ${esc(site)}, usually because it gets too few visits">not tracked</span><br><small>${siteBtn(r, site)}</small></td>`;
+      if (site)
+        return `<td class="num visits"><span class="muted">n/a</span><br><small>${siteBtn(r, site)}</small></td>`;
+      return `<td class="num visits">${siteBtn(r, "add website")}</td>`;
+    };
     const body = ranked
       .map((r) => {
         const adsText = r.ads == null ? "n/a" : r.ads + (r.adsMore ? "+" : "");
@@ -7206,7 +7269,7 @@
         ${cell(r, "engagement", pct(r.engagement), signedChange(Rivals.change(r.engagement, prevOf(r.id, "engagement")), "pct"))}
         ${cell(r, "views", r.views == null ? "n/a" : fmt(r.views), "")}
         ${cell(r, "ads", adsText, signedChange(Rivals.change(r.ads, prevOf(r.id, "ads"))))}
-        <td class="num visits"><input type="text" inputmode="numeric" data-visits="${esc(r.id)}" value="${r.visits == null ? "" : r.visits}" placeholder="add" aria-label="Site visits a month for ${esc(r.name)}" title="${esc(r.visitsSource ? "From " + r.visitsSource : "Type a monthly figure from Similarweb, Semrush or your own analytics")}"></td>
+        ${visitsCell(r)}
         <td class="act"><button class="btn sm ghost" type="button" data-drop="${esc(r.id)}" title="Remove ${esc(r.name)}" aria-label="Remove ${esc(r.name)}">${svg("x", 14)}</button></td></tr>`;
       })
       .join("");
@@ -7223,8 +7286,9 @@
       <p class="muted small">The Page id is the number in a Meta Ad Library link (view_all_page_id=…). It lets Studio count their active ads in India.</p></div>
       <div class="panel"><div class="ph"><h3>Where the numbers come from</h3></div><ul class="srcs small muted">
       <li><b>Followers, posts a week, engagement, views:</b> their public Instagram profile and latest 12 posts, through Composio (ScrapeCreators). Engagement is average likes plus comments per post over followers. Posts under a day old are left out of it; “~” means the week was worked out from fewer days.</li>
-      <li><b>Active ads:</b> Meta’s public Ad Library for India, by Facebook Page. “30+” means more than one page of ads.</li>
-      <li><b>Site visits:</b> no connected tool gives these, so type them in from Similarweb or Semrush.</li></ul>
+      <li><b>Active ads:</b> Meta’s public Ad Library for India, by Facebook Page. Studio reads up to ${Rivals.AD_PAGES} pages of ads; “+” means they have more than that.</li>
+      <li><b>Site visits / mo:</b> Similarweb’s estimate of monthly visits to their website, with the change from the month before. The website comes from the list, or from the link in their Instagram bio. “Not tracked” means Similarweb has no estimate, usually because the site is small.</li>
+      <li><b>Cost:</b> each lookup is about $0.001 (₹0.09) from your Composio wallet, only when you press Refresh.</li></ul>
       <button class="btn sm" type="button" id="rvReset">Start the list again</button></div></div>`;
     $$("[data-sort]").forEach(
       (b) =>
@@ -7242,15 +7306,24 @@
           viewCompete();
         }),
     );
-    $$("[data-visits]").forEach(
-      (inp) =>
-        (inp.onchange = () => {
-          const x = c.list.find((y) => y.id === inp.dataset.visits),
-            v = parseFloat(String(inp.value).replace(/[^\d.]/g, ""));
+    $$("[data-site]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          const x = c.list.find((y) => y.id === b.dataset.site);
           if (!x) return;
-          x.visits = isFinite(v) ? Math.round(v) : null;
-          x.visitsSource = isFinite(v) ? "typed in " + ymd(new Date()) : "";
+          const t = prompt(
+            "Website for " +
+              x.name +
+              " (for site visits). Leave empty to use the link in their Instagram bio.",
+            x.site || "",
+          );
+          if (t == null) return;
+          const site = Rivals.siteOf(t);
+          if (t.trim() && !site)
+            return toast("That doesn’t look like a website");
+          x.site = site;
           save();
+          toast(site ? "Saved. Press Refresh to read its visits." : "Cleared");
           viewCompete();
         }),
     );
@@ -7275,7 +7348,7 @@
     $("#rvReset").onclick = () => {
       if (
         !confirm(
-          "Go back to the suggested list? Your typed site visits go too.",
+          "Go back to the suggested list? Competitors you added and websites you changed go too.",
         )
       )
         return;
@@ -7293,21 +7366,21 @@
       return openIg();
     }
     const list = competeList(),
-      calls = Rivals.plan(list);
-    if (!calls.length) return toast("Add a competitor first");
+      jobs = Rivals.jobs(list);
+    if (!jobs.length) return toast("Add a competitor first");
     competeBusy = "rivals";
     viewCompete();
     try {
-      const replies = [];
-      for (let i = 0; i < calls.length; i += 40)
-        replies.push(
-          ...(await IG.read(
-            calls.slice(i, i + 40).map((x) => ({ tool: x.tool, args: x.args })),
-          )),
-        );
+      const out = [];
+      for (let i = 0; i < jobs.length; i += 25)
+        out.push(...(await IG.market(jobs.slice(i, i + 25))));
       const now = Date.now(),
-        rows = Rivals.collect(list, calls, replies, now);
-      c.last = { at: now, rows };
+        rows = Rivals.collectRun(list, out, now);
+      c.last = {
+        at: now,
+        rows,
+        lookups: rows.reduce((t, r) => t + (r.lookups || 0), 0),
+      };
       c.history = Rivals.remember(c.history, rows, now);
       save();
       const bad = rows.filter((r) => r.error).length;
@@ -8393,6 +8466,7 @@
           save();
           renderIgList();
           renderRailCards();
+          if (onStage("compete")) viewCompete();
         }),
     );
     $("#igMain").textContent = !st.signedIn

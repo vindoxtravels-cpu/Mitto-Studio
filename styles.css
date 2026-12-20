@@ -4539,13 +4539,21 @@ html {
 .ctable .wk.down {
   color: var(--red);
 }
-.ctable td.visits input {
-  width: 84px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--glass);
-  text-align: right;
+.ctable td.visits small {
+  display: block;
+  font-size: 11px;
+}
+.ctable .linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+.ctable .linkish:hover {
+  color: var(--ink);
 }
 .ctable td.act {
   width: 40px;

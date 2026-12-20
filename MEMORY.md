@@ -49,7 +49,7 @@ All of the above passed on 2026-12-16 (branch `real-video-follows-voice`).
 ## Not verified (say so plainly)
 - Day plan style (Dec 15): rendered end to end in Node with the real `video.js` and `dayplan.js` (frames and baked audio). Not run in a real browser or against a live Claude call for `AI.dayplan`.
 - Real Composio / Instagram / LinkedIn / Facebook / X flows with the user's accounts: tested against stand-ins plus reaching the real sign-in pages only.
-- Compete page (Dec 17): `rivals.js` unit-tested; the same ScrapeCreators and Meta Ads tools were run for real through Composio to pick competitors and check reply shapes, but the page itself calling Composio from a browser was only tested against stand-ins. Ad counts stop at one page (30). Site visits are typed in by hand.
+- Compete page (Dec 17): `rivals.js` unit-tested. Calls straight from the browser came back as a cut `data_preview` (no usernames, 2 posts), so the refresh now runs one fixed script in `COMPOSIO_REMOTE_WORKBENCH`. That exact script was run for real through Composio on the starting list with full results; the page calling it from a browser is tested only against a stand-in, and `IG.market` assumes the reply's `data.stdout`. Ads read up to 4 pages (60+). Site visits come from Similarweb; small sites aren't tracked.
 - Real OpenRouter calls and the Codex helper routes (written to the CLI's docs, not run against an install).
 - Deployed-site pairing in every browser; ElevenLabs and Verba voices with live accounts.
 - Explainer layout items not built: balance-scale picture, bottom step tracker, "DAY" tag, brand badge as a setting. Story-plan graphic/sound fields are guidance, not drawn one-to-one.

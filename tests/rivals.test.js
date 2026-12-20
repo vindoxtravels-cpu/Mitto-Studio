@@ -202,45 +202,138 @@ ok(
   list.length === R.STARTERS.length + 1,
   "starter list: you plus the suggested competitors",
 );
-const calls = R.plan(list);
-const one =
-  list.filter((c) => c.ig).length * 2 + list.filter((c) => c.pageId).length;
+/* one refresh: a fixed sandbox script, rows in as data, one printed line back */
 ok(
-  calls.length === one,
-  "two Instagram calls per handle, one ads call per Page",
+  R.starterList([
+    "virtualvisa_ai",
+    "VirtualVisa_AI",
+    "@virtualvisa_ai",
+    "visa_man_diaries",
+  ]).filter((c) => c.own).length === 2,
+  "the same Instagram connected more than once gives one row",
+);
+const js = R.jobs(list, NOW);
+ok(
+  js.length === list.length && js[0].day === "20261217",
+  "one job per row, with the day",
 );
 ok(
-  calls.every((c) => /^SCRAPECREATORS_/.test(c.tool)),
-  "a refresh only reads public data",
+  js.find((j) => j.id === "atlys").site === "atlys.com",
+  "starter sites go to the script",
 );
-ok(Math.abs(R.cost(list) - one * R.PRICE) < 1e-12, "cost is calls × price");
-const replies = calls.map((c) =>
-  c.what === "profile"
-    ? {
-        ok: true,
-        data: {
-          data: { user: { username: c.args.handle, follower_count: 1000 } },
-        },
-      }
-    : c.what === "posts"
-      ? {
-          ok: true,
-          data: { items: [post(2, 10, 0, 100), post(4, 30, 0, 300)] },
-        }
-      : c.args.page_id === "102114799282245"
-        ? { ok: false, error: "Page not found" }
-        : { ok: true, data: { items: [{}, {}], has_more: false } },
-);
-const got = R.collect(list, calls, replies, NOW);
 ok(
-  got[0].followers === 1000 && got[0].perWeek === 2 && got[0].engagement === 2,
-  "collect: your numbers",
+  R.jobs([
+    { id: "x", ig: 'a"); import os #', pageId: "12ab", site: "not a site" },
+  ]).length === 0,
+  "typed rubbish never reaches the script",
 );
-ok(got.find((r) => r.id === "atlys").ads === 2, "collect: active ads");
+ok(
+  R.siteOf("https://www.Y-Axis.com/lp/jobs-abroad?x=1") === "y-axis.com" &&
+    R.siteOf("hello") === "",
+  "website from a link",
+);
+const py = R.script(js);
+const payload = py.match(/b64decode\("([A-Za-z0-9+/=]+)"\)/);
+ok(
+  payload &&
+    JSON.parse(Buffer.from(payload[1], "base64").toString()).length ===
+      js.length,
+  "rows travel as base64 JSON, not as code",
+);
+const slugs = [...new Set(py.match(/[A-Z]+_[A-Z_]+(?=")/g))].filter((x) =>
+  /^(SCRAPECREATORS|GETANYAPI)_/.test(x),
+);
+ok(
+  slugs.sort().join() ===
+    "GETANYAPI_SIMILARWEB_OVERVIEW,SCRAPECREATORS_GET_INSTAGRAM_PROFILE,SCRAPECREATORS_LIST_FACEBOOK_COMPANY_ADS,SCRAPECREATORS_LIST_INSTAGRAM_USER_POSTS",
+  "the script only reads public numbers",
+);
+ok(
+  /\\\.ee/.test(py) && /range\(4\)/.test(py),
+  "regex backslashes and the ad page limit survive",
+);
+const est = R.estimate(list);
+ok(
+  est.lookups > 30 && Math.abs(est.usd - est.lookups * R.PRICE) < 1e-12,
+  "the cost estimate counts lookups",
+);
+const t = (d) => NOW - d * DAY;
+const printed =
+  "[INFO] noise\nMITTO_RIVALS:" +
+  JSON.stringify([
+    {
+      id: list[0].id,
+      c: 5,
+      p: { u: "virtualvisa_ai", f: 1000 },
+      s: [
+        ["a", t(2), 10, 0, 100],
+        ["b", t(4), 30, 0, 300],
+      ],
+      w: "vvisa.in",
+      v: [1704, [1516, 1101, 1704]],
+    },
+    {
+      id: "atlys",
+      c: 9,
+      sf: 320333,
+      s: [["c", t(3), 5, 1, null]],
+      a: [60, true],
+      w: "atlys.com",
+      v: [733608, [720607, 733608]],
+    },
+    {
+      id: "gloviso",
+      c: 5,
+      pe: "Profile not found",
+      s: [],
+      a: [3, false],
+      w: "gloviso.com",
+      v: null,
+    },
+    { id: "oneway-visa-consultant", c: 1, ae: "Page not found" },
+  ]) +
+  "\n";
+const out = R.parseRun(printed);
+ok(out && out.length === 4, "read the printed line after the noise");
+ok(
+  R.parseRun(JSON.stringify({ data: { stdout: printed } })).length === 4,
+  "read it when the stdout came back escaped",
+);
+ok(R.parseRun("nothing here") === null, "no line, no rows");
+const got = R.collectRun(list, out, NOW);
+ok(
+  got[0].followers === 1000 &&
+    got[0].perWeek === 2 &&
+    got[0].engagement === 2 &&
+    got[0].views === 200,
+  "your numbers",
+);
+ok(
+  got[0].visits === 1704 &&
+    got[0].visitsPrev === 1101 &&
+    got[0].site === "vvisa.in",
+  "your site visits and last month",
+);
+const at = got.find((r) => r.id === "atlys");
+ok(
+  at.followers === 320333 && at.ads === 60 && at.adsMore,
+  "followers from the posts reply, ads with more",
+);
+const gl = got.find((r) => r.id === "gloviso");
+ok(
+  gl.tracked === false &&
+    gl.visits === null &&
+    /Profile not found/.test(gl.error),
+  "not tracked and a reason, not a zero",
+);
 const ow = got.find((r) => r.id === "oneway-visa-consultant");
 ok(
   ow.followers === null && /Page not found/.test(ow.error),
-  "collect: a failed call shows its reason, not a zero",
+  "a failed lookup shows its reason",
+);
+ok(
+  got.reduce((s, r) => s + r.lookups, 0) === 20,
+  "lookups are counted for the cost",
 );
 
 /* typing */

@@ -5,8 +5,10 @@
  *  - Followers, posts per week, engagement and views: ScrapeCreators' public Instagram profile and posts tools.
  *  - Active ads: ScrapeCreators' copy of Meta's public Ad Library, by Facebook Page id.
  *  - Your spend, leads and cost per lead: Meta's own insights for your ad account (the metaads toolkit), read only.
- *  - Site visits: no tool here gives them, so you type them in with where they came from (Similarweb, Semrush, …).
- * Each refresh is saved as that week's snapshot, so next week shows the change.
+ *  - Site visits a month: Similarweb's estimate for their website (GETANYAPI_SIMILARWEB_OVERVIEW), when Similarweb tracks it.
+ * A refresh is one Composio sandbox run of a fixed script (script() below), because Composio cuts long replies to a short
+ * preview when tools are run straight from the page, which dropped followers and most posts. Each refresh is saved as
+ * that week's snapshot, so next week shows the change.
  */
 (() => {
   "use strict";
@@ -18,12 +20,14 @@
   const STARTERS = [
     {
       name: "Atlys",
+      site: "atlys.com",
       ig: "atlys",
       pageId: "109060671022070",
       why: "Online visa app selling the same tourist visas (Schengen, UK, Dubai) with heavy Meta ads",
     },
     {
       name: "Easy Visa Consultants",
+      site: "easyvisaconsultants.com",
       ig: "easyvisaconsultants",
       pageId: "440143152764212",
       why: "Tourist and study visas, posts several reels a day, large following",
@@ -36,12 +40,14 @@
     },
     {
       name: "Y-Axis",
+      site: "y-axis.com",
       ig: "yaxisoverseas",
       pageId: "176561792197869",
       why: "The biggest overseas consultancy brand; the benchmark for reach",
     },
     {
       name: "Gloviso",
+      site: "gloviso.com",
       ig: "glovisotravels",
       pageId: "135565456307297",
       why: "Delhi tourist visa experts (USA, UK, Europe), close to your size and offer",
@@ -54,6 +60,7 @@
     },
     {
       name: "Travanya",
+      site: "travanya.com",
       ig: "travanya.india",
       pageId: "150058135471047",
       why: "Travel agency with visa ads; shows what a travel brand spends on visas",
@@ -65,7 +72,9 @@
       why: "Most active visa advertiser in the search (13 ads); no public Instagram found",
     },
   ];
-  const PRICE = 0.001; // US$ per ScrapeCreators call on Composio's instant account, Dec 2026
+  const PRICE = 0.001; // US$ per lookup on Composio's instant account, Dec 2026 (ScrapeCreators $0.000994, Similarweb ~$0.0008)
+  const INR_PER_USD = 90; // rough, only to show the cost in rupees
+  const AD_PAGES = 4; // Ad Library pages read per Page; more than that shows as "N+"
 
   /* ---------- reading Composio replies ---------- */
   const num = (v) => {
@@ -306,71 +315,186 @@
   }
 
   /* ---------- what a refresh asks for ---------- */
-  /** The tool calls for one refresh. Each one costs about PRICE on Composio's instant account. */
-  function plan(list) {
-    const calls = [];
-    (list || []).forEach((c) => {
-      if (c.ig) {
-        calls.push({
-          id: c.id,
-          what: "profile",
-          tool: "SCRAPECREATORS_GET_INSTAGRAM_PROFILE",
-          args: { handle: c.ig, trim: true },
-        });
-        calls.push({
-          id: c.id,
-          what: "posts",
-          tool: "SCRAPECREATORS_LIST_INSTAGRAM_USER_POSTS",
-          args: { handle: c.ig },
-        });
-      }
-      if (c.pageId)
-        calls.push({
-          id: c.id,
-          what: "ads",
-          tool: "SCRAPECREATORS_LIST_FACEBOOK_COMPANY_ADS",
-          args: { page_id: c.pageId, status: "ACTIVE", country: "IN" },
-        });
-    });
-    return calls;
+  /** A website from a typed link or domain → "example.com" ("" when it doesn't look like one). */
+  function siteOf(s) {
+    const m = String(s || "")
+      .trim()
+      .toLowerCase()
+      .match(/^(?:https?:\/\/)?([^/?#:\s]+)/);
+    const h = (m ? m[1] : "").replace(/^www\./, "");
+    return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(h) ? h : "";
   }
-  const cost = (list) => plan(list).length * PRICE;
-  /** Turn the replies of one refresh into table rows. */
-  function collect(list, calls, replies, now = Date.now()) {
-    const by = {};
-    calls.forEach((c, i) => {
-      const r = replies[i] || {};
-      (by[c.id] = by[c.id] || {})[c.what] = r;
-    });
+  /** What the sandbox script reads for each row. Anything that isn't a plain handle, Page id or domain is dropped, so
+   *  nothing typed on the page can reach the script as code. */
+  function jobs(list, now = Date.now()) {
+    const day = new Date(now).toISOString().slice(0, 10).replace(/-/g, "");
+    return (list || [])
+      .map((c) => ({
+        id: String(c.id || ""),
+        ig: handleOf(c.ig),
+        page: /^\d{6,20}$/.test(String(c.pageId || "")) ? String(c.pageId) : "",
+        site: siteOf(c.site),
+        day,
+      }))
+      .filter(
+        (j) => /^[a-z0-9-]{1,80}$/.test(j.id) && (j.ig || j.page || j.site),
+      );
+  }
+  /** Lookups a refresh is likely to make: profile and posts per handle, about two Ad Library pages per Page, and one
+   *  site-visits lookup per site (found from the Instagram bio when none is set). */
+  function estimate(list) {
+    const n = jobs(list).reduce(
+      (t, j) =>
+        t + (j.ig ? 2 : 0) + (j.page ? 2 : 0) + (j.site || j.ig ? 1 : 0),
+      0,
+    );
+    return { lookups: n, usd: n * PRICE, inr: n * PRICE * INR_PER_USD };
+  }
+  const b64 = (str) =>
+    typeof Buffer !== "undefined"
+      ? Buffer.from(str, "utf8").toString("base64")
+      : btoa(unescape(encodeURIComponent(str)));
+  const MARK = "MITTO_RIVALS:";
+  /** The fixed Python script one refresh runs in Composio's sandbox, with the rows as base64 JSON (never as code). It
+   *  calls only the read-only tools named in it and prints one line: MITTO_RIVALS: followed by compact JSON. */
+  function script(js) {
+    const payload = b64(JSON.stringify(js || []));
+    return String.raw`import json, base64, re, time, io, contextlib
+from concurrent.futures import ThreadPoolExecutor
+JOBS = json.loads(base64.b64decode("${payload}").decode("utf-8"))
+SKIP = re.compile(r"(^|\.)(linktr\.ee|linkin\.bio|lnk\.bio|beacons\.ai|bio\.link|taplink\.cc|instagram\.com|facebook\.com|fb\.me|fb\.com|wa\.me|whatsapp\.com|youtu\.be|youtube\.com|bit\.ly|tinyurl\.com|docs\.google\.com|forms\.gle|t\.me|linkedin\.com|x\.com|twitter\.com)$")
+def host(u):
+    m = re.match(r"^(?:https?://)?([^/?#:\s]+)", str(u or "").strip().lower())
+    h = m.group(1) if m else ""
+    if h.startswith("www."):
+        h = h[4:]
+    return h if re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", h) and not SKIP.search(h) else ""
+def ms(p):
+    t = p.get("taken_at")
+    if isinstance(t, (int, float)) and t > 0:
+        return int(t * 1000)
+    c = p.get("created_at")
+    if isinstance(c, str) and len(c) >= 19:
+        try:
+            return int(time.mktime(time.strptime(c[:19], "%Y-%m-%dT%H:%M:%S")) * 1000 - time.timezone * 1000)
+        except Exception:
+            return None
+    return None
+def one(j):
+    o = {"id": j["id"], "c": 0}
+    def call(slug, args):
+        o["c"] += 1
+        r, e = run_composio_tool(slug, args)
+        if e:
+            raise Exception(str(e)[:160])
+        return (r or {}).get("data") or {}
+    links = []
+    if j.get("ig"):
+        try:
+            d = call("SCRAPECREATORS_GET_INSTAGRAM_PROFILE", {"handle": j["ig"], "trim": True})
+            u = (d.get("data") or {}).get("user") or d.get("user") or {}
+            o["p"] = {"u": u.get("username"), "n": u.get("full_name"), "f": u.get("follower_count"), "m": u.get("timeline_media_count")}
+            links = [u.get("external_url")] + [b.get("url") for b in (u.get("bio_links") or []) if isinstance(b, dict)]
+        except Exception as e:
+            o["pe"] = str(e)
+        try:
+            d = call("SCRAPECREATORS_LIST_INSTAGRAM_USER_POSTS", {"handle": j["ig"]})
+            items = d.get("items") or (d.get("data") or {}).get("items") or []
+            o["s"] = [[x.get("code") or "", ms(x), x.get("like_count") or 0, x.get("comment_count") or 0, x.get("ig_play_count") if x.get("ig_play_count") is not None else x.get("play_count")] for x in items if isinstance(x, dict)]
+            f = (d.get("user") or {}).get("follower_count")
+            if f is not None:
+                o["sf"] = f
+        except Exception as e:
+            o["se"] = str(e)
+    if j.get("page"):
+        try:
+            n, cur, more = 0, None, False
+            for i in range(${AD_PAGES}):
+                a = {"page_id": j["page"], "status": "ACTIVE", "country": "IN"}
+                if cur:
+                    a["cursor"] = cur
+                d = call("SCRAPECREATORS_LIST_FACEBOOK_COMPANY_ADS", a)
+                n += sum(1 for x in (d.get("items") or []) if isinstance(x, dict) and x.get("is_active") is not False)
+                cur = d.get("next_cursor")
+                more = bool(d.get("has_more")) and bool(cur)
+                if not more:
+                    break
+            o["a"] = [n, more]
+        except Exception as e:
+            o["ae"] = str(e)
+    site = j.get("site") or next((h for h in map(host, links) if h), "")
+    if site:
+        o["w"] = site
+        try:
+            d = call("GETANYAPI_SIMILARWEB_OVERVIEW", {"domain": site, "max_cost_usd": "0.005", "idempotency_key": "mitto-visits-" + site + "-" + j["day"], "jq": "{found, v: .data.monthlyVisits, h: [.data.visitsHistory[]?.visits]}"})
+            r = d
+            for k in ("output", "data", "result"):
+                if isinstance(r, dict) and "v" not in r and isinstance(r.get(k), dict):
+                    r = r[k]
+            o["v"] = [r.get("v"), r.get("h") or []] if r.get("found") and r.get("v") is not None else None
+        except Exception as e:
+            o["ve"] = str(e)
+    return o
+with contextlib.redirect_stdout(io.StringIO()):
+    with ThreadPoolExecutor(max_workers=max(1, min(12, len(JOBS)))) as ex:
+        OUT = list(ex.map(one, JOBS))
+print("${MARK}" + json.dumps(OUT, separators=(",", ":")))`;
+  }
+  /** The script's printed line → its rows, or null when the line isn't there. Takes the sandbox's stdout, or the whole
+   *  reply as text when the stdout came back escaped inside it. */
+  function parseRun(text) {
+    const t = String(text || ""),
+      i = t.lastIndexOf(MARK);
+    if (i < 0) return null;
+    let rest = t.slice(i + MARK.length);
+    try {
+      if (rest.startsWith('[{\\"') || rest.startsWith("[]\\"))
+        rest = JSON.parse('"' + rest.split("\\n")[0].replace(/"$/, "") + '"');
+      else rest = rest.split("\n")[0];
+      const v = JSON.parse(rest.trim());
+      return Array.isArray(v) ? v : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  /** Turn the script's rows into table rows, in list order. */
+  function collectRun(list, out, now = Date.now()) {
+    const by = new Map((out || []).map((o) => [o.id, o]));
     return (list || []).map((c) => {
-      const got = by[c.id] || {},
-        errs = [];
-      const prof =
-        got.profile && got.profile.ok ? parseProfile(got.profile.data) : null;
-      if (got.profile && !got.profile.ok)
-        errs.push(got.profile.error || "Profile not found");
-      const posts =
-        got.posts && got.posts.ok ? parsePosts(got.posts.data) : null;
-      if (got.posts && !got.posts.ok)
-        errs.push(got.posts.error || "Posts not found");
-      const ads = got.ads && got.ads.ok ? parseAds(got.ads.data) : null;
-      if (got.ads && !got.ads.ok) errs.push(got.ads.error || "Ads not found");
-      const s = posts ? stats(posts, prof && prof.followers, now) : {};
+      const o = by.get(c.id) || {},
+        errs = [o.pe, o.se, o.ae, o.ve].filter(Boolean);
+      const posts = Array.isArray(o.s)
+        ? o.s
+            .map(([code, t, likes, comments, views]) => ({
+              code: code || "",
+              t: num(t),
+              likes: num(likes) || 0,
+              comments: num(comments) || 0,
+              views: num(views),
+            }))
+            .filter((p) => p.t)
+        : null;
+      const followers = num(o.p && o.p.f) != null ? num(o.p.f) : num(o.sf);
+      const s = posts ? stats(posts, followers, now) : {};
+      const h = o.v && Array.isArray(o.v[1]) ? o.v[1].map(num) : [];
       return {
         id: c.id,
         name: c.name,
         ig: c.ig,
         own: !!c.own,
-        followers: prof ? prof.followers : null,
+        followers,
         perWeek: s.perWeek == null ? null : s.perWeek,
         estimate: !!s.estimate,
         engagement: s.engagement == null ? null : s.engagement,
         views: s.views == null ? null : s.views,
         best: s.best || "",
-        ads: ads ? ads.count : null,
-        adsMore: ads ? ads.more : false,
-        visits: c.visits == null ? null : c.visits,
-        visitsSource: c.visitsSource || "",
+        ads: Array.isArray(o.a) ? num(o.a[0]) : null,
+        adsMore: Array.isArray(o.a) ? !!o.a[1] : false,
+        site: o.w || siteOf(c.site),
+        visits: o.v ? num(o.v[0]) : null,
+        visitsPrev: h.length > 1 ? h[h.length - 2] : null,
+        tracked: o.w ? !!o.v : null,
+        lookups: num(o.c) || 0,
         error: errs.join(" · "),
       };
     });
@@ -395,8 +519,11 @@
     const m = t.match(/view_all_page_id=(\d+)/) || t.match(/^(\d{6,20})$/);
     return m ? m[1] : "";
   }
+  /** Your handles once each, in order (the same Instagram can be connected more than once). */
+  const uniq = (hs) =>
+    (hs || []).map(handleOf).filter((h, i, a) => h && a.indexOf(h) === i);
   function starterList(ownHandles) {
-    const own = (ownHandles || []).filter(Boolean).map((h, i) => ({
+    const own = uniq(ownHandles).map((h, i) => ({
       id: "own-" + slug(h),
       name: "@" + h,
       ig: h,
@@ -429,9 +556,14 @@
     change,
     results,
     adAccounts,
-    plan,
-    cost,
-    collect,
+    AD_PAGES,
+    siteOf,
+    jobs,
+    estimate,
+    script,
+    parseRun,
+    collectRun,
+    uniq,
     handleOf,
     pageIdOf,
     starterList,
